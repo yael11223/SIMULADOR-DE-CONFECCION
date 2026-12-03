@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Detalle de operaciones, actividades naturales y restricciones de referencia.">
+  <meta name="color-scheme" content="light">
+  <title>Diagnóstico por módulo · SACOP</title>
+  <link rel="icon" href="/images/sacop-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/catalogs.css">
+  <script defer src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script defer src="/js/demo-data.js"></script>
+  <script defer src="/js/components.js"></script>
+  <script defer src="/js/data-provider.js"></script>
+  <script defer src="/js/app.js"></script>
+  <script defer src="/js/diagnosis.js"></script>
+</head>
+<body data-page="diagnostico">
+  <a class="skip-link" href="#main-content">Saltar al contenido</a>
+  <div id="app-shell"></div>
+  <main class="main-content" id="main-content" tabindex="-1"><div class="main-inner">
+    <div class="page-heading"><div><span class="eyebrow">ANÁLISIS PRODUCTIVO</span><h1>Diagnóstico por módulo</h1><p class="page-description">Detalle de operaciones, actividades naturales y restricciones de referencia.</p></div><div class="heading-actions"><a class="btn btn-outline-secondary" id="recommendations-link" href="/pages/recomendaciones.html"><i class="bi bi-lightbulb" aria-hidden="true"></i>Ver recomendaciones</a></div></div>
+    <div class="view-note"><i class="bi bi-info-circle" aria-hidden="true"></i><p><strong>Vista de demostración.</strong> Los registros e indicadores son ejemplos visuales precargados; no representan resultados reales.</p></div><form id="filters" class="panel filter-panel" aria-label="Filtros de consulta"><div class="filter-grid"><div><label class="form-label" for="filter-module">Módulo seleccionado</label><select class="form-select" id="filter-module" name="module"><option value="">Selecciona un módulo</option></select></div><button class="btn btn-outline-secondary filter-reset" type="button" data-reset><i class="bi bi-slash-circle" aria-hidden="true"></i>Limpiar filtros</button></div></form><div id="module-context" class="mb-4"></div><div class="metric-grid" id="diagnostic-metrics"></div><section class="panel diagnostic-table"><div class="panel-header"><div><h2 class="panel-title">Diagnóstico de operaciones</h2><p class="panel-subtitle">Ejemplo del futuro resultado de análisis · no se ejecutan cálculos.</p></div><span class="soft-badge tone-neutral" id="diagnostic-count" aria-live="polite"></span></div><div id="diagnostic-table"></div><div class="table-footer"><span>Tiempos y capacidades precargados como ejemplo visual.</span><span>Desplaza la tabla para consultar todas las columnas.</span></div></section><section class="panel section-gap"><div class="panel-header"><div><h2 class="panel-title">Carga natural por operario</h2><p class="panel-subtitle">Abre el detalle para consultar todas sus actividades naturales.</p></div></div><div id="natural-workers"></div></section>
+  </div></main>
+  <noscript><div class="view-note">Activa JavaScript para cargar la navegación y consultar las vistas de demostración.</div></noscript>
+</body>
+</html>

@@ -1,0 +1,21 @@
+.analysis-grid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: 1.4rem; }
+.analysis-grid.equal { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.chart-area { height: 285px; position: relative; padding: 1.3rem; }
+.chart-area canvas { max-width: 100%; }
+.chart-area.donut { height: 230px; padding: 1.1rem 1.4rem 0; }
+.chart-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; font-size: .75rem; color: #74849a; }
+.chart-legend span { display: inline-flex; align-items: center; gap: .4rem; }
+.legend-square { width: 9px; height: 9px; border-radius: 2px; display: inline-block; background: #c7d8f8; }
+.legend-square.estimated { background: #3772df; }
+.legend-square.target { background: #c7d8f8; }
+.donut-shell { position: relative; }
+.donut-center { position: absolute; top: 54%; left: 50%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
+.donut-center strong { display: block; color: #1f3858; font-size: 2rem; letter-spacing: -.035em; line-height: 1.1; }
+.donut-center span { color: #8190a2; font-size: .75rem; }
+.compliance-detail { padding: 1rem 1.35rem 1.3rem; display: flex; justify-content: space-between; gap: .7rem; border-top: 1px solid #f1f3f6; font-size: .8rem; color: #748399; }
+.compliance-detail strong { color: #345071; font-weight: 600; }
+.chart-placeholder { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; }
+.module-overview { font-size: .8rem; }
+.module-overview .module-symbol { display: inline-grid; place-items: center; width: 34px; height: 34px; background: #edf3fc; color: #5779a8; border: 1px solid #e0e9f7; border-radius: .4rem; margin-right: .7rem; }
+@media (max-width: 1150px) { .analysis-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } .panel-header.chart-heading { align-items: flex-start; flex-direction: column; gap: .7rem; } }
+@media (max-width: 750px) { .analysis-grid, .analysis-grid.equal { grid-template-columns: 1fr; } .chart-area { height: 275px; padding: 1rem; } }

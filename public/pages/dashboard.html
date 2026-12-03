@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Una visión de la tarea, la capacidad estimada y las restricciones por módulo.">
+  <meta name="color-scheme" content="light">
+  <title>Dashboard general · SACOP</title>
+  <link rel="icon" href="/images/sacop-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/dashboard.css">
+  <script defer src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script defer src="/assets/vendor/chartjs/chart.umd.min.js"></script>
+  <script defer src="/js/demo-data.js"></script>
+  <script defer src="/js/components.js"></script>
+  <script defer src="/js/data-provider.js"></script>
+  <script defer src="/js/app.js"></script>
+  <script defer src="/js/dashboard.js"></script>
+</head>
+<body data-page="dashboard">
+  <a class="skip-link" href="#main-content">Saltar al contenido</a>
+  <div id="app-shell"></div>
+  <main class="main-content" id="main-content" tabindex="-1"><div class="main-inner">
+    <div class="page-heading"><div><span class="eyebrow">ANÁLISIS PRODUCTIVO</span><h1>Dashboard general</h1><p class="page-description">Una visión de la tarea, la capacidad estimada y las restricciones por módulo.</p></div><div class="heading-actions"><a class="btn btn-primary" href="/pages/diagnostico.html"><i class="bi bi-activity" aria-hidden="true"></i>Ver diagnóstico</a></div></div>
+    <div class="view-note"><i class="bi bi-info-circle" aria-hidden="true"></i><p><strong>Vista de demostración.</strong> Los registros e indicadores son ejemplos visuales precargados; no representan resultados reales.</p></div><form id="filters" class="panel filter-panel" aria-label="Filtros de consulta"><div class="filter-grid"><div><label class="form-label" for="filter-date">Fecha de referencia</label><input class="form-control" type="date" name="date" id="filter-date" value="2026-12-02"></div><div><label class="form-label" for="filter-module">Módulo</label><select class="form-select" id="filter-module" name="module"><option value="">Todos los módulos</option></select></div><div><label class="form-label" for="filter-style">Estilo</label><select class="form-select" id="filter-style" name="style"><option value="">Todos los estilos</option></select></div><button class="btn btn-outline-secondary filter-reset" type="button" data-reset><i class="bi bi-slash-circle" aria-hidden="true"></i>Limpiar filtros</button></div></form>
+<div id="dashboard-metrics" class="metric-grid" aria-label="Indicadores productivos de ejemplo"></div>
+<div class="analysis-grid">
+  <section class="panel"><div class="panel-header chart-heading"><div><h2 class="panel-title">Tarea frente a producción estimada</h2><p class="panel-subtitle">Comparativo por módulo · prendas</p></div><div class="chart-legend"><span><i class="legend-square target"></i>Tarea establecida</span><span><i class="legend-square estimated"></i>Producción estimada</span></div></div><div class="chart-area"><canvas id="production-chart" role="img" aria-label="Comparación de tarea y producción estimada por módulo. Valores disponibles en la tabla resumen."></canvas><div class="chart-placeholder" hidden></div></div></section>
+  <section class="panel"><div class="panel-header"><div><h2 class="panel-title">Cumplimiento productivo</h2><p class="panel-subtitle">Respecto a la tarea establecida</p></div><i class="bi bi-pie-chart muted" aria-hidden="true"></i></div><div class="donut-shell"><div class="chart-area donut"><canvas id="compliance-chart" role="img" aria-label="Cumplimiento global de ejemplo. Valor indicado en el centro y en los indicadores."></canvas><div class="chart-placeholder" hidden></div></div><div class="donut-center"><strong id="compliance-value">—</strong><span>de la tarea</span></div></div><div class="compliance-detail"><span>Producción estimada<br><strong id="compliance-estimated">—</strong></span><span>Tarea establecida<br><strong id="compliance-target">—</strong></span></div></section>
+</div>
+<div class="analysis-grid equal section-gap">
+  <section class="panel"><div class="panel-header"><div><h2 class="panel-title">Eficiencia global por módulo</h2><p class="panel-subtitle">Porcentajes de ejemplo</p></div><i class="bi bi-speedometer2 muted" aria-hidden="true"></i></div><div class="chart-area"><canvas id="efficiency-chart" role="img" aria-label="Eficiencia global por módulo. Valores disponibles en la tabla resumen."></canvas><div class="chart-placeholder" hidden></div></div></section>
+  <section class="panel"><div class="panel-header"><div><h2 class="panel-title">Restricciones por módulo</h2><p class="panel-subtitle">Cuellos de botella naturales · ejemplo</p></div><i class="bi bi-bar-chart muted" aria-hidden="true"></i></div><div class="chart-area"><canvas id="restrictions-chart" role="img" aria-label="Cantidad de restricciones por módulo. Valores disponibles en la tabla resumen."></canvas><div class="chart-placeholder" hidden></div></div></section>
+</div>
+<section class="panel section-gap"><div class="panel-header"><div><h2 class="panel-title">Resumen de módulos</h2><p class="panel-subtitle">Consulta el detalle para revisar las operaciones y el personal.</p></div><span id="module-count" class="soft-badge tone-neutral" aria-live="polite"></span></div><div id="module-summary"></div><div class="table-footer"><span>Indicadores estáticos de demostración.</span><span>Fecha de referencia: 02 dic 2026</span></div></section>
+
+  </div></main>
+  <noscript><div class="view-note">Activa JavaScript para cargar la navegación y consultar las vistas de demostración.</div></noscript>
+</body>
+</html>

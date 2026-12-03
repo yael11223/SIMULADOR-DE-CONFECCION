@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Consulta el turno y la disponibilidad productiva de cada módulo.">
+  <meta name="color-scheme" content="light">
+  <title>Horarios y disponibilidad · SACOP</title>
+  <link rel="icon" href="/images/sacop-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/catalogs.css">
+  <script defer src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script defer src="/js/demo-data.js"></script>
+  <script defer src="/js/components.js"></script>
+  <script defer src="/js/data-provider.js"></script>
+  <script defer src="/js/app.js"></script>
+  <script defer src="/js/catalogs.js"></script>
+</head>
+<body data-page="horarios">
+  <a class="skip-link" href="#main-content">Saltar al contenido</a>
+  <div id="app-shell"></div>
+  <main class="main-content" id="main-content" tabindex="-1"><div class="main-inner">
+    <div class="page-heading"><div><span class="eyebrow">CATÁLOGOS Y OPERACIÓN</span><h1>Horarios y disponibilidad</h1><p class="page-description">Consulta el turno y la disponibilidad productiva de cada módulo.</p></div></div>
+    <div class="view-note"><i class="bi bi-info-circle" aria-hidden="true"></i><p><strong>Vista de demostración.</strong> Los registros e indicadores son ejemplos visuales precargados; no representan resultados reales.</p></div><div class="availability-summary mb-4"><i class="bi bi-clock-history" aria-hidden="true"></i><span>Consulta de disponibilidad de referencia. Esta vista no programa operaciones ni genera jornadas.</span></div><form id="filters" class="panel filter-panel" aria-label="Filtros de consulta"><div class="filter-grid"><div><label class="form-label" for="filter-date">Fecha de referencia</label><input class="form-control" type="date" name="date" id="filter-date" value="2026-12-02"></div><div><label class="form-label" for="filter-module">Módulo</label><select class="form-select" id="filter-module" name="module"><option value="">Todos los módulos</option></select></div><button class="btn btn-outline-secondary filter-reset" type="button" data-reset><i class="bi bi-slash-circle" aria-hidden="true"></i>Limpiar filtros</button></div></form><section class="panel " aria-label="Disponibilidad por módulo"><div class="panel-header"><div><h2 class="panel-title">Disponibilidad por módulo</h2><p class="panel-subtitle">Los minutos disponibles corresponden al total del módulo; los detalles muestran cada operario.</p></div><span class="soft-badge tone-neutral" id="result-count" aria-live="polite"></span></div><div id="table-content"></div><div class="table-footer"><span>Datos demostrativos. No son registros reales.</span><span>Desplazamiento horizontal disponible en tablas amplias.</span></div></section>
+  </div></main>
+  <noscript><div class="view-note">Activa JavaScript para cargar la navegación y consultar las vistas de demostración.</div></noscript>
+</body>
+</html>

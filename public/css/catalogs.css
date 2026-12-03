@@ -1,0 +1,25 @@
+.module-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+.module-card-header { display: flex; gap: .85rem; align-items: center; }
+.module-card-icon { display: grid; place-items: center; width: 44px; height: 44px; color: #3d70b7; background: #edf3fd; border: 1px solid #e2ebf8; border-radius: .6rem; font-size: 1.25rem; }
+.module-card-data { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; margin: 1.2rem 0; padding: 1rem 0; border-top: 1px solid #edf1f6; border-bottom: 1px solid #edf1f6; }
+.module-card-data dt { font-size: .75rem; color: #8090a5; font-weight: 400; }
+.module-card-data dd { margin: .25rem 0 0; color: #324f72; font-weight: 600; font-size: 1.05rem; }
+.module-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; }
+.employee-avatar { display: inline-grid; place-items: center; width: 34px; height: 34px; color: #5979a4; background: #edf2f8; border-radius: 50%; font-size: .75rem; font-weight: 600; flex-shrink: 0; }
+.employee-name { display: flex; align-items: center; gap: .65rem; white-space: nowrap; }
+.catalog-table-wide .sacop-table { min-width: 1150px; }
+.diagnostic-table .sacop-table { min-width: 1750px; }
+.recommendation-table .sacop-table { min-width: 1450px; }
+.recommendation-copy { min-width: 220px; max-width: 320px; }
+.people-list { display: flex; flex-wrap: wrap; gap: .5rem; }
+.comparison-layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1.4rem; }
+.scenario-form { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; align-items: end; }
+.scenario-summary { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; justify-content: space-between; padding: 1rem 1.25rem; background: #f8fafd; border-bottom: 1px solid var(--border); }
+.comparison-heading { color: #2f609f; font-size: .875rem; }
+.natural-impact { border: 1px solid #e3e9f2; border-radius: .5rem; padding: 1rem; background: #fafbfe; }
+.natural-impact h3 { font-size: .95rem; margin-bottom: .5rem; }
+.natural-impact p { font-size: .85rem; margin-bottom: 0; color: #677b94; }
+.availability-summary { display: flex; gap: 1rem; align-items: center; padding: .9rem 1.1rem; border: 1px solid #dce7f7; background: #f4f8fe; border-radius: .5rem; color: #54739b; font-size: .85rem; }
+.availability-summary i { font-size: 1.25rem; }
+@media (max-width: 1150px) { .module-grid { grid-template-columns: 1fr; } .comparison-layout { grid-template-columns: 1fr; } }
+@media (max-width: 650px) { .scenario-form { grid-template-columns: 1fr; } .module-card-footer { align-items: flex-start; flex-direction: column; } .module-card-data { gap: .4rem; } .module-card-data dd { font-size: .95rem; } }

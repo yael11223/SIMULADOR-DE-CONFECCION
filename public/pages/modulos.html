@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Personal, estilos y operaciones agrupados por módulo.">
+  <meta name="color-scheme" content="light">
+  <title>Módulos · SACOP</title>
+  <link rel="icon" href="/images/sacop-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/catalogs.css">
+  <script defer src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script defer src="/js/demo-data.js"></script>
+  <script defer src="/js/components.js"></script>
+  <script defer src="/js/data-provider.js"></script>
+  <script defer src="/js/app.js"></script>
+  <script defer src="/js/catalogs.js"></script>
+</head>
+<body data-page="modulos">
+  <a class="skip-link" href="#main-content">Saltar al contenido</a>
+  <div id="app-shell"></div>
+  <main class="main-content" id="main-content" tabindex="-1"><div class="main-inner">
+    <div class="page-heading"><div><span class="eyebrow">CATÁLOGOS Y OPERACIÓN</span><h1>Módulos</h1><p class="page-description">Personal, estilos y operaciones agrupados por módulo.</p></div></div>
+    <div class="view-note"><i class="bi bi-info-circle" aria-hidden="true"></i><p><strong>Vista de demostración.</strong> Los registros e indicadores son ejemplos visuales precargados; no representan resultados reales.</p></div><div class="metric-grid compact" id="catalog-metrics"></div><form id="filters" class="panel filter-panel" aria-label="Filtros de consulta"><div class="filter-grid"><div><label class="form-label" for="filter-query">Buscar</label><div class="input-icon"><i class="bi bi-search" aria-hidden="true"></i><input class="form-control" id="filter-query" name="query" type="search" placeholder="Código o nombre de módulo" autocomplete="off"></div></div><div><label class="form-label" for="filter-style">Estilo asignado</label><select class="form-select" id="filter-style" name="style"><option value="">Todos los estilos</option></select></div><button class="btn btn-outline-secondary filter-reset" type="button" data-reset><i class="bi bi-slash-circle" aria-hidden="true"></i>Limpiar filtros</button></div></form><div class="d-flex justify-content-between align-items-center mb-3"><h2 class="section-title mb-0">Módulos de confección</h2><span class="soft-badge tone-neutral" id="result-count" aria-live="polite"></span></div><section id="module-cards" class="module-grid" aria-label="Módulos de confección"></section>
+  </div></main>
+  <noscript><div class="view-note">Activa JavaScript para cargar la navegación y consultar las vistas de demostración.</div></noscript>
+</body>
+</html>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Espacio preparado para consultar las futuras extracciones del sistema.">
+  <meta name="color-scheme" content="light">
+  <title>Integración de datos · SACOP</title>
+  <link rel="icon" href="/images/sacop-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="/assets/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/integration.css">
+  <script defer src="/assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script defer src="/js/demo-data.js"></script>
+  <script defer src="/js/components.js"></script>
+  <script defer src="/js/data-provider.js"></script>
+  <script defer src="/js/app.js"></script>
+  <script defer src="/js/integration.js"></script>
+</head>
+<body data-page="integracion">
+  <a class="skip-link" href="#main-content">Saltar al contenido</a>
+  <div id="app-shell"></div>
+  <main class="main-content" id="main-content" tabindex="-1"><div class="main-inner">
+    <div class="page-heading"><div><span class="eyebrow">GESTIÓN DE DATOS</span><h1>Integración de datos</h1><p class="page-description">Espacio preparado para consultar las futuras extracciones del sistema.</p></div></div>
+    <div class="view-note"><i class="bi bi-info-circle" aria-hidden="true"></i><p><strong>Vista de demostración.</strong> Los registros e indicadores son ejemplos visuales precargados; no representan resultados reales.</p></div>
+<div class="integration-layout">
+  <section class="panel"><div class="panel-header"><h2 class="panel-title">Fuentes de información</h2></div><div class="integration-nav" id="integration-tabs" role="tablist" aria-label="Tipos de extracción" aria-orientation="vertical"></div></section>
+  <div>
+    <section class="panel" role="tabpanel" id="integration-panel" tabindex="0"><div class="panel-header"><div><h2 class="panel-title" id="integration-title">Desglose de operaciones</h2><p class="panel-subtitle">Seleccionar un archivo no lo envía ni procesa su contenido.</p></div><span class="soft-badge tone-neutral" id="integration-state">Sin selección</span></div><div class="panel-body">
+      <div class="file-dropzone"><i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i><h3>Selecciona una extracción</h3><p>Archivos CSV, XLS o XLSX · solo selección visual</p><label class="btn btn-outline-secondary" for="source-file"><i class="bi bi-folder2-open" aria-hidden="true"></i>Seleccionar archivo</label><input class="visually-hidden" type="file" id="source-file" accept=".csv,.xls,.xlsx" aria-describedby="file-limit-note"></div>
+      <div id="file-selection" hidden></div>
+      <div class="integration-stage"><p id="file-limit-note">La importación y el procesamiento estarán disponibles en una siguiente etapa.</p><button class="btn btn-primary" type="button" disabled>Integrar archivo</button></div>
+    </div></section>
+    <section class="panel section-gap"><div class="panel-header"><div><h2 class="panel-title">Vista previa ilustrativa</h2><p class="panel-subtitle">Ejemplos independientes del archivo seleccionado.</p></div><span class="soft-badge tone-blue" id="records-count" aria-live="polite"></span></div><div class="panel-body pb-0"><label class="form-label" for="preview-search">Buscar en los ejemplos</label><div class="input-icon mb-3"><i class="bi bi-search" aria-hidden="true"></i><input type="search" id="preview-search" class="form-control" placeholder="Código o descripción" autocomplete="off"></div></div><div id="integration-preview"></div></section>
+    <section class="panel section-gap"><div class="panel-header"><div><h2 class="panel-title">Observaciones de integración</h2><p class="panel-subtitle">Mensajes de error de ejemplo. No se ha validado el archivo.</p></div><span class="soft-badge tone-neutral" id="errors-count" aria-live="polite"></span></div><div id="integration-errors"></div></section>
+  </div>
+</div>
+
+  </div></main>
+  <noscript><div class="view-note">Activa JavaScript para cargar la navegación y consultar las vistas de demostración.</div></noscript>
+</body>
+</html>

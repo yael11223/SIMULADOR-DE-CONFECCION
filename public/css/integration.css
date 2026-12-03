@@ -1,0 +1,24 @@
+.integration-layout { display: grid; grid-template-columns: 265px minmax(0, 1fr); gap: 1.4rem; align-items: start; }
+.integration-nav { display: flex; flex-direction: column; padding: .6rem; }
+.integration-tab { display: flex; align-items: center; gap: .7rem; text-align: left; padding: 1rem .85rem; border: 0; border-radius: .4rem; background: #fff; color: #637991; font-size: .875rem; }
+.integration-tab i { color: #7d95b4; font-size: 1.1rem; }
+.integration-tab.active { background: #edf3ff; color: #2d60ad; font-weight: 600; }
+.integration-tab.active i { color: #3c71bf; }
+.file-dropzone { background: #f8faff; border: 1px dashed #c2d2e9; border-radius: .6rem; padding: 1.6rem; text-align: center; }
+.file-dropzone:focus-within { outline: 3px solid #80aaff; outline-offset: 3px; }
+.file-dropzone > i { display: block; font-size: 1.8rem; color: #7093c2; margin-bottom: .6rem; }
+.file-dropzone h3 { font-size: .95rem; color: #3f5c80; }
+.file-dropzone p { color: #8294aa; font-size: .8rem; }
+.file-selection { border: 1px solid #dde6f2; border-radius: .5rem; padding: 1rem; margin-top: 1rem; display: flex; align-items: center; gap: .85rem; }
+.file-selection > i { color: #678cbf; font-size: 1.5rem; }
+.file-selection strong { font-size: .875rem; color: #426285; overflow-wrap: anywhere; }
+.file-selection small { font-size: .75rem; color: #8294aa; display: block; }
+.integration-stage { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-top: 1rem; }
+.integration-stage p { color: #7d8fa7; font-size: .8rem; margin: 0; flex: 1; min-width: 200px; }
+.integration-error { display: flex; align-items: start; gap: .7rem; padding: 1rem; border-bottom: 1px solid #edf1f6; }
+.integration-error:last-child { border-bottom: 0; }
+.integration-error > i { color: #b07b31; }
+.integration-error strong { color: #6d5c40; font-size: .85rem; font-weight: 500; }
+.integration-error p { font-size: .8rem; color: #8390a2; margin: .3rem 0 0; }
+@media (max-width: 1100px) { .integration-layout { grid-template-columns: 220px minmax(0, 1fr); } }
+@media (max-width: 750px) { .integration-layout { grid-template-columns: 1fr; } .integration-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .integration-tab { padding: .8rem; font-size: .8rem; } }
