@@ -78,6 +78,18 @@ test('Las rutas conservan salud, sirven las pantallas y controlan los errores', 
     assert.equal((await post('/api/analyses', fixture().request)).status, 409);
     assert.equal(touched, false);
   });
+  await t.test('La API acepta el origen de la PC en modo LAN y mantiene el bloqueo de otros sitios y puertos',async t=>{
+    const os=require('node:os'),previous=process.env.HOST;let address='192.168.10.20',calls=0;process.env.HOST='0.0.0.0';t.after(()=>{if(previous===undefined)delete process.env.HOST;else process.env.HOST=previous;});
+    t.mock.method(os,'networkInterfaces',()=>({'Wi-Fi':[{address,internal:false,family:'IPv4'}]}));t.mock.method(dailyService,'calculate',async()=>{calls++;return{id:'red-local'};});
+    const port=server.address().port,payload=dailyFixture().request,origin='http://'+address+':'+port,headers={Host:address+':'+port,Origin:origin};
+    // Native HTTP preserves the explicit Host used to emulate a phone's LAN URL.
+    const send=headers=>new Promise((resolve,reject)=>{const req=require('node:http').request(base+'/api/daily-analyses',{method:'POST',headers:{'Content-Type':'application/json',...headers}},res=>{res.resume();res.once('end',()=>resolve({status:res.statusCode}));});req.once('error',reject);req.end(JSON.stringify(payload));});
+    assert.equal((await send(headers)).status,200);assert.equal(calls,1);
+    for(const value of ['http://ajeno.invalid:'+port,'http://192.168.10.21:'+port,'https://'+address+':'+port,origin+'/ruta',origin+'?extra=1','http://usuario:clave@'+address+':'+port,'null'])assert.equal((await send({...headers,Origin:value})).status,403);
+    assert.equal((await send({Host:'ajeno.invalid:'+port,Origin:'http://ajeno.invalid:'+port})).status,403);assert.equal((await send({Host:address+':1',Origin:'http://'+address+':1'})).status,403);assert.equal((await send({...headers,'Sec-Fetch-Site':'cross-site'})).status,403);assert.equal(calls,1);
+    process.env.HOST='127.0.0.1';assert.equal((await send(headers)).status,403);assert.equal((await send({Origin:base})).status,200);
+    process.env.HOST='0.0.0.0';address='192.168.137.2';assert.equal((await send(headers)).status,403);assert.equal((await send({Host:address+':'+port,Origin:'http://'+address+':'+port})).status,200);assert.equal(calls,3);
+  });
   await t.test('Catálogos admiten datos reales, rechazan claves extra y no tienen borrado', async t => {
     let received;
     t.mock.method(catalogs, 'save', async (name, values) => { received = { name, values }; return true; });
@@ -105,6 +117,14 @@ test('Las rutas conservan salud, sirven las pantallas y controlan los errores', 
     const success=await remove('2');assert.equal(success.status,200);assert.equal((await success.json()).data.id,'2');
     assert.equal((await remove('3')).status,409);
     const failure=await remove('4'),text=await failure.text();assert.equal(failure.status,503);assert.ok(!/secreto|privado/.test(text));
+  });
+  await t.test('Concluir una orden exige JSON y origen permitido y devuelve errores controlados sin modificar otros campos',async t=>{
+    const closed=[];t.mock.method(dailyRepository,'orderDay',async id=>id==='99'?null:'1');
+    t.mock.method(dailyRepository,'transaction',async(day,action)=>{assert.equal(day,'1');return action({memory:true});});
+    t.mock.method(dailyRepository,'concludeOrder',async(scope,day,id)=>{assert.ok(scope.memory);assert.equal(day,'1');closed.push(id);if(id==='4')throw Error('Password=secreto; Server=privado');return id==='3'?null:{id};});
+    const route='/api/daily-orders/2/conclude';assert.equal((await fetch(base+route,{method:'POST',body:'{}'})).status,415);assert.equal((await post(route,{}, {Origin:'https://ajeno.invalid'})).status,403);assert.equal((await post('/api/daily-orders/invalido/conclude',{})).status,422);assert.equal((await post(route,{quantity:'1'})).status,422);assert.deepEqual(closed,[]);
+    const response=await post(route,{});assert.equal(response.status,200);assert.equal((await response.json()).data.active,false);assert.equal((await post(route,{})).status,200);assert.equal((await post('/api/daily-orders/99/conclude',{})).status,404);assert.equal((await post('/api/daily-orders/3/conclude',{})).status,404);
+    const failed=await post('/api/daily-orders/4/conclude',{});assert.equal(failed.status,503);assert.ok(!/secreto|privado/.test(await failed.text()));assert.deepEqual(closed,['2','2','3','4']);
   });
   await t.test('Los errores de SQL nunca exponen credenciales o detalles del servidor', async t => {
     t.mock.method(dailyService, 'calculate', async () => { throw Error('Password=secreto; Server=privado'); });

@@ -3,6 +3,7 @@ router.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
 router.get('/admin/data',controller.data);router.get('/admin/overview',controller.overview);router.get('/admin/operations',controller.operations);
 router.get('/admin/worker-loads',controller.workerLoads);router.post('/admin/worker-loads/preview',jsonWrite,controller.workerLoads);
 router.post('/admin/worker-loads/save',jsonWrite,controller.saveWorkerLoads);
+router.post('/admin/worker-loads/balance',jsonWrite,controller.balanceWorkerLoads);
 router.get('/admin/workers/:id',controller.worker);router.delete('/admin/workers/:id',jsonWrite,controller.removeWorker);router.put('/admin/workers/:id/skills',jsonWrite,controller.skills);router.delete('/admin/workers/:id/skills/:operationId',jsonWrite,controller.removeSkill);
 router.get('/admin/styles/:id/operations',controller.style);router.put('/admin/styles/:id/operations',jsonWrite,controller.styleOperations);
 router.get('/admin/modules/:id',controller.module);router.get('/admin/analyses',controller.analyses);

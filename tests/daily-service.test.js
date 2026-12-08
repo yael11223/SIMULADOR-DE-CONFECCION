@@ -72,6 +72,18 @@ test('La orden y sus asignaciones aceptan módulos generales manteniendo el áre
  snapshot.operations[0].areaId=null;await assert.rejects(service.assignments('1',{operations:[{styleOperationId:'11',moduleId:'1',workers:[{workerId:'1',units:'1000',assignedMinutes:null}]}]}),/módulo válido/);
 });
 
+test('Concluir cambia solo el estado, usa el bloqueo de la jornada y permite repetir la solicitud sin duplicar registros',async t=>{
+ const scope={},calls=[];let mode='ok';
+ t.mock.method(repository,'orderDay',async id=>{calls.push(['lookup',id]);return mode==='missing'?null:'7';});
+ t.mock.method(repository,'transaction',async(day,action)=>{assert.equal(day,'7');return action(scope);});
+ t.mock.method(repository,'concludeOrder',async(s,day,id)=>{assert.equal(s,scope);calls.push(['conclude',day,id]);return mode==='removed'?null:{id};});
+ t.mock.method(repository,'saveOrder',async()=>assert.fail('No debe reescribir la orden ni sus líneas'));
+ t.mock.method(legacy,'snapshot',async()=>assert.fail('Concluir no depende de que el catálogo siga activo'));
+ const id='9223372036854775807';assert.equal((await service.concludeOrder(id,{})).active,false);assert.equal((await service.concludeOrder(id,{})).id,id);assert.deepEqual(calls,[['lookup',id],['conclude','7',id],['lookup',id],['conclude','7',id]]);
+ for(const value of ['0','invalido','9223372036854775808'])await assert.rejects(service.concludeOrder(value,{}),{status:422});await assert.rejects(service.concludeOrder('2',{quantity:'1'}),{status:422});assert.equal(calls.length,4);
+ mode='missing';await assert.rejects(service.concludeOrder('2',{}),{status:404});mode='removed';await assert.rejects(service.concludeOrder('2',{}),{status:404});
+});
+
 test('Borrar una orden valida IDs grandes, bloquea su jornada y controla historial y órdenes inexistentes',async t=>{
  const scope={},calls=[];let mode='success';
  t.mock.method(repository,'orderDay',async id=>{calls.push({lookup:id});return mode==='missing'?null:'7';});

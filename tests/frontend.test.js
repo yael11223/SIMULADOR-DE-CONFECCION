@@ -160,3 +160,13 @@ test('El redondeo ocurre en la presentación y conserva números mayores al lím
   assert.equal(window.SACOP.number('9007199254740993.123456'), '9,007,199,254,740,993.1235');
   assert.equal(window.SACOP.percent('89.852941176470588235294117647'), '89.8529 %');
 });
+
+test('El saldo se presenta en minutos y segundos sin confundir sobrecarga, cero o datos pendientes',async t=>{
+  const{window}=await page(t,'ordenes.html',async()=>[]),format=window.SACOP.timeBalance;
+  assert.equal(format({remainingMinutes:'92.24'}).value,'92 min 14 s');
+  assert.equal(format({remainingMinutes:'13.999'}).value,'14 min 00 s');
+  assert.equal(format({remainingMinutes:'0.0083333333333333333333333333333333333333',exact:{remainingMinutes:{numerator:'1',denominator:'120'}}}).value,'0 min 01 s');
+  assert.equal(format({remainingMinutes:'-1.025'}).label,'Tiempo excedido');assert.equal(format({remainingMinutes:'-1.025'}).value,'1 min 02 s');
+  assert.equal(format({remainingMinutes:'0'}).label,'Tiempo libre');assert.equal(format({remainingMinutes:'0'}).value,'0 min 00 s');
+  assert.equal(format({remainingMinutes:null}).value,'Por definir');assert.equal(format({remainingMinutes:'Infinity'}).value,'Por definir');
+});

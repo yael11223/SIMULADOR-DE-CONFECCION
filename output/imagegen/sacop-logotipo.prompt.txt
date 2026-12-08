@@ -1,0 +1,10 @@
+Generado con la herramienta integrada imagegen.
+
+Use case: logo-brand.
+Crear un único logotipo profesional original para SACOP, un sistema web de análisis de capacidad y planeación de producción de pantalones. Es una imagen final para colocar en una presentación, no un mockup.
+Diseño limpio, sobrio y moderno, con acabado gráfico plano de contornos nítidos. Emblema compacto y reconocible que una de manera sutil una pieza de confección o una costura con barras de análisis productivo, sin exceso de detalles. Colores coherentes con la interfaz del proyecto: azul marino oscuro y verde azulado.
+Composición centrada sobre fondo blanco puro, con márgenes amplios. Emblema arriba; debajo el nombre SACOP en letras mayúsculas grandes, tipografía sans serif elegante, sólida y muy legible. Debajo de SACOP, colocar el nombre completo en dos líneas equilibradas, con menor tamaño y perfecta legibilidad:
+"Sistema de Análisis de Capacidad"
+"y Optimización de Producción"
+Texto exacto y con acentos correctos. No agregar otras palabras ni eslóganes. No incluir SQL como nombre del proyecto: la marca del sistema solicitado es SACOP, según el contexto del proyecto.
+Formato horizontal de proporción aproximada 3:2, resolución alta, diseño con apariencia apta para identidad corporativa, sin sombras, sin efectos 3D, sin fotografías, sin marcas de agua, sin marcos decorativos.

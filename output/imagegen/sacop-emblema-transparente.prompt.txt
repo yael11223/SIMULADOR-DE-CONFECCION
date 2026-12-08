@@ -1,0 +1,7 @@
+Generado mediante la herramienta integrada imagegen, editando el logotipo original.
+
+Use case: background-extraction.
+Edit target: the supplied SACOP logo image.
+Extract ONLY the upper circular emblem: the trousers/seams and the three rising production-analysis bars inside the navy and teal circular stroke. Preserve the exact emblem design, proportions, shapes, navy blue and teal colors. Remove the large SACOP lettering and all of the descriptive text below the emblem. Do not redesign or add any element.
+Output a tightly framed square standalone emblem with a small even clear margin of about 4%. The background must be genuinely transparent (alpha channel), including the negative white background areas inside the circle and between the bars. Preserve the light seam details as part of the design. No white rectangle, no background plate, no checkerboard illustration, no shadow, no glow, no text.
+This standalone symbol will be displayed small next to the separately rendered SACOP name in a software navigation bar.

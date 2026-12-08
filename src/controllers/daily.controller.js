@@ -11,6 +11,7 @@ module.exports = {
   history: wrap(req => service.history(req.params.id)),
   createOrder: wrap(req => service.saveOrder(req.body), 201),
   updateOrder: wrap(req => service.saveOrder(req.body, req.params.id)),
+  concludeOrder: wrap(req => service.concludeOrder(req.params.id, req.body)),
   removeOrder: wrap(req => service.removeOrder(req.params.id)),
   order: wrap(req => service.orderDetails(req.params.id)),
   assignments: wrap(req => service.assignments(req.params.id, req.body)),

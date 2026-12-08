@@ -2,6 +2,22 @@ const admin=require('./admin.service'),daily=require('./daily.service'),engine=r
 const {object,integer,decimal,failure}=require('../validators/input'),{R,Fraction,sum,metrics}=require('../utils/fraction');
 const same=(a,b)=>String(a)===String(b);
 const {createHash}=require('node:crypto'),validator=require('../validators/daily'),repository=require('../repositories/daily.repository');
+const operationCapacity=require('./operation-capacity.service');
+function otherWork(data,workerId,excludedRoute){
+ let total=R(0);const orders=new Map(data.orders.filter(order=>order.active).map(order=>[order.id,order]));
+ for(const route of data.routes.filter(route=>route.active&&route.id!==excludedRoute&&orders.has(route.orderId))){
+  const step=data.operations.find(op=>op.id===route.styleOperationId&&op.styleId===orders.get(route.orderId).styleId);if(!step)continue;
+  for(const row of data.assignments.filter(row=>row.active&&row.routeId===route.id&&row.workerId===workerId)){
+   if(row.units==null)return null;if(R(row.units).compare(0)===0)continue;const skill=data.skills.find(skill=>skill.active&&skill.workerId===workerId&&skill.operationId===step.operationId);
+   try{if(!skill||R(skill.efficiency).compare(0)<=0||R(step.sam).compare(0)<=0)return null;total=total.add(R(row.units).mul(step.sam).div(R(skill.efficiency).div(100)));}catch{return null;}
+  }
+ }
+ return total;
+}
+function balanceTarget(data,order,step,route){
+ const workers=(route?data.assignments.filter(row=>row.active&&row.routeId===route.id):[]).map(row=>{const person=data.workers.find(person=>person.id===row.workerId),available=data.availability.find(value=>value.workerId===row.workerId),skill=data.skills.find(skill=>skill.active&&skill.workerId===row.workerId&&skill.operationId===step.operationId);return{workerId:row.workerId,availableMinutes:person?.active?(available?.absent?'0':available?.minutes):null,otherMinutes:otherWork(data,row.workerId,route.id),efficiency:skill?.efficiency??null};});
+ return operationCapacity.balance({units:R(order.quantity).mul(step.repeats).decimal(),sam:step.sam,workers});
+}
 function draftsFor(snapshot,items=[]){
  if(!Array.isArray(items)||items.length>5000)throw failure('Revisa las asignaciones de las operaciones.');const seen=new Set();
  return items.map(item=>{object(item,['orderId','styleOperationId','moduleId','workers']);const orderId=validator.big(item.orderId),value=validator.assignments({operations:[{styleOperationId:item.styleOperationId,moduleId:item.moduleId,workers:item.workers}]}).operations[0],key=orderId+':'+value.styleOperationId;if(seen.has(key))throw failure('Una operación está repetida en el borrador.');seen.add(key);
@@ -39,7 +55,7 @@ function build(snapshot,records,payload={}){
   if(saved)saved.minutes=available;else data.availability.push({workerId:worker.id,minutes:available,absent:false});
   origins.push({workerId:worker.id,source:saved?.absent?'AUSENTE':override!=null?'SIMULACION':saved?'INDIVIDUAL':'REFERENCIA_JORNADA'});
  }
- const proposals=[];
+ const proposals=[],automaticJobs=[],automaticResults=new Map();
  for(const draft of drafts){
   let route=data.routes.find(r=>r.active&&r.orderId===draft.orderId&&r.styleOperationId===draft.styleOperationId);
   if(!route){route={id:'habitual:'+draft.orderId+':'+draft.styleOperationId,orderId:draft.orderId,styleOperationId:draft.styleOperationId,operationId:draft.operationId,moduleId:draft.moduleId,active:true};data.routes.push(route);}else route.moduleId=draft.moduleId;
@@ -58,9 +74,18 @@ function build(snapshot,records,payload={}){
   const configured=snapshot.routes.some(r=>r.active&&r.id===route.id);
   if(!route.draft)route.eligibleWorkerIds=actual.length?actual.map(a=>a.workerId):configured?[]:people;
   if(!route.draft&&!configured&&!actual.length&&people.length){
-   for(const workerId of people){const units=people.length===1?R(order.quantity).mul(op.repeats).decimal():null;data.assignments.push({routeId:route.id,workerId,units,assignedMinutes:null,active:true});proposals.push({orderId:order.id,styleOperationId:op.id,moduleId:route.moduleId,workerId,units});}
+   const sizing=operationCapacity.nominal({units:R(order.quantity).mul(op.repeats).decimal(),sam:op.sam,minutes:data.day.minutes});
+   for(const workerId of people){const units=!sizing.required&&people.length===1?R(order.quantity).mul(op.repeats).decimal():null;data.assignments.push({routeId:route.id,workerId,units,assignedMinutes:null,active:true});proposals.push({orderId:order.id,styleOperationId:op.id,moduleId:route.moduleId,workerId,units});}
+   if(sizing.required)automaticJobs.push({order,step:op,route});
   }
  }
+ // Only new habitual proposals are balanced automatically. Captured routes and
+ // explicit drafts keep their quantities until the user chooses Equilibrar.
+ const waiting=[...automaticJobs];let progress=true;
+ while(progress&&waiting.length){progress=false;for(let index=waiting.length-1;index>=0;index--){const job=waiting[index],value=balanceTarget(data,job.order,job.step,job.route),key=job.order.id+':'+job.step.id;automaticResults.set(key,{...value,appliedAutomatically:false});if(!['EQUILIBRADA','CAPACIDAD_INSUFICIENTE'].includes(value.status))continue;
+   for(const part of value.assignments){data.assignments.find(row=>row.active&&row.routeId===job.route.id&&row.workerId===part.workerId).units=part.units;const proposal=proposals.find(row=>row.orderId===job.order.id&&row.styleOperationId===job.step.id&&row.workerId===part.workerId);if(proposal)proposal.units=part.units;}
+   automaticResults.set(key,{...value,appliedAutomatically:true});waiting.splice(index,1);progress=true;
+  }}
  const result=engine.analyze(data,{dayId:data.day.id,orderIds:[]});
  for(const op of result.operations)op.routeValid=!result.issues.some(issue=>issue.code==='RUTA_INCOMPLETA'&&issue.orderId===op.orderId&&issue.styleOperationId===op.styleOperationId);
  const exact=(values,key)=>values.exact[key]?new Fraction(BigInt(values.exact[key].numerator),BigInt(values.exact[key].denominator)):null;
@@ -68,22 +93,41 @@ function build(snapshot,records,payload={}){
   const keys=[...new Set(worker.operations.map(op=>op.orderId+':'+op.moduleId))],available=exact(worker.summary,'availableMinutes');
   worker.lineLoads=keys.map(key=>{const rows=worker.operations.filter(op=>op.orderId+':'+op.moduleId===key),complete=rows.every(row=>row.metrics.adjustedMinutes!=null),known=sum(rows.map(row=>exact(row.metrics,'adjustedMinutes')).filter(v=>v!=null)),minutes=complete?known:null;return{orderId:rows[0].orderId,moduleId:rows[0].moduleId,moduleName:rows[0].moduleName,styleId:rows[0].styleId,styleCode:rows[0].styleCode,operationCount:rows.length,complete,metrics:metrics({adjustedMinutes:minutes,knownMinutes:known,pct:minutes&&available?.compare(0)>0?minutes.div(available).mul(100):null,knownPct:available?.compare(0)>0?known.div(available).mul(100):null})};});
  }
+ // Keep the same daily availability for both lines. These values only split
+ // the already calculated load; they do not create a second time budget.
+ for(const worker of result.workers){
+  const available=exact(worker.summary,'availableMinutes'),knownMinutes=exact(worker.summary,'knownAdjustedMinutes'),knownLoad=available?.compare(0)>0?knownMinutes.div(available).mul(100):null,axis=knownLoad?.compare(100)>0?knownLoad:R(100);
+  const lines=data.modules.filter(line=>line.active||worker.lineLoads.some(load=>load.moduleId===line.id)).map(line=>{
+   const groups=worker.lineLoads.filter(load=>load.moduleId===line.id),minutes=sum(groups.map(group=>exact(group.metrics,'knownMinutes'))),knownPct=available?.compare(0)>0?minutes.div(available).mul(100):null,complete=groups.every(group=>group.complete)&&worker.operations.filter(op=>op.moduleId===line.id).every(op=>!op.incomplete&&!op.impossible);
+   return{moduleId:line.id,name:line.name,complete,metrics:metrics({knownMinutes:minutes,knownPct,pct:complete?knownPct:null,barPct:knownPct?knownPct.div(axis).mul(100):null})};
+  });
+  worker.capacity={complete:worker.chart.calculable,lines,metrics:metrics({knownLoad,axisMax:axis})};
+ }
  const operations=result.operations.map(op=>{
   const step=data.operations.find(s=>s.id===op.styleOperationId),assigned=result.workers.flatMap(w=>w.operations.filter(r=>r.orderId===op.orderId&&r.styleOperationId===op.styleOperationId).map(r=>({workerId:w.id,name:w.fullName,natural:r.natural,units:r.metrics.quantity,efficiency:r.metrics.efficiency,summary:w.summary,metrics:metrics({knownLoad:exact(w.summary,'availableMinutes')?.compare(0)>0?exact(w.summary,'knownAdjustedMinutes').div(exact(w.summary,'availableMinutes')).mul(100):null})}))),assignedUnits=sum(assigned.filter(w=>w.units!=null).map(w=>R(w.units))),unassigned=R(op.metrics.requiredUnits).sub(assignedUnits);
   const candidates=data.workers.filter(w=>w.active).flatMap(person=>{const skill=data.skills.find(s=>s.workerId===person.id&&s.operationId===op.operationId&&s.active);if(!skill)return[];const worker=result.workers.find(w=>w.id===person.id),available=exact(worker.summary,'remainingMinutes');let time=null;try{if(skill.efficiency!=null&&R(skill.efficiency).compare(0)>0&&R(step.sam).compare(0)>0)time=R(step.sam).div(R(skill.efficiency).div(100));}catch{}const capacity=available&&time&&available.compare(0)>0?available.div(time):null,maxUnits=capacity?new Fraction(capacity.n/capacity.d):R(0),suggested=available==null||!time?null:(maxUnits.compare(unassigned)<0?maxUnits:unassigned);
    return[{workerId:person.id,name:person.fullName,employeeNumber:person.employeeNumber,natural:skill.natural,efficiency:skill.efficiency,summary:worker.summary,metrics:metrics({maxUnits:available==null||!time?null:maxUnits,suggestedUnits:suggested,knownLoad:exact(worker.summary,'availableMinutes')?.compare(0)>0?exact(worker.summary,'knownAdjustedMinutes').div(exact(worker.summary,'availableMinutes')).mul(100):null})}];});
-  return{...op,sequence:step.sequence,repeats:step.repeats,assigned,candidates,metrics:{...op.metrics,unassignedUnits:unassigned.decimal()}};
+  const sizing=operationCapacity.nominal({units:op.metrics.requiredUnits,sam:step.sam,minutes:data.day.minutes}),order=data.orders.find(order=>order.id===op.orderId),route=data.routes.find(route=>route.active&&route.orderId===op.orderId&&route.styleOperationId===step.id),balance=sizing.required?{...balanceTarget(data,order,step,route),appliedAutomatically:automaticResults.get(op.orderId+':'+step.id)?.appliedAutomatically??false}:null;
+  return{...op,sequence:step.sequence,repeats:step.repeats,assigned,candidates,parallel:sizing,balance,metrics:{...op.metrics,unassignedUnits:unassigned.decimal()}};
  });
  const capture={version:engine.VERSION,snapshot:data,request:{dayId:data.day.id,orderIds:[]}},revision=createHash('sha256').update(JSON.stringify(capture)).digest('hex');
  const output={result,operations,origins,proposals,revision,planning:true,note:'Carga de las órdenes activas con la distribución habitual. Cada persona conserva una sola jornada. Los cambios se calculan al momento y se guardan cuando pulsas Guardar análisis.'};Object.defineProperty(output,'capture',{value:capture});return output;
 }
 async function preview(payload){object(payload,['dayId','minutesByWorker','operationsDraft']);const snapshot=await daily.day(payload.dayId),records=await admin.data();return build(snapshot,records,payload);}
+async function balance(payload){
+ object(payload,['input','orderId','styleOperationId','revision']);const orderId=validator.big(payload.orderId),stepId=integer(payload.styleOperationId),value=await preview(payload.input);if(value.revision!==payload.revision)throw Object.assign(new Error('Los datos cambiaron. Actualiza el cálculo antes de equilibrar.'),{status:409});
+ const data=value.capture.snapshot,order=data.orders.find(order=>order.active&&order.id===orderId),step=data.operations.find(step=>step.id===stepId&&step.styleId===order?.styleId),route=data.routes.find(route=>route.active&&route.orderId===orderId&&route.styleOperationId===stepId);
+ if(!step||!route)throw failure('Selecciona una operación de la orden.');const sizing=operationCapacity.nominal({units:R(order.quantity).mul(step.repeats).decimal(),sam:step.sam,minutes:data.day.minutes});if(!sizing.required)throw failure('Al 100 % esta operación cabe en un puesto. No requiere repetición en paralelo.');
+ const result=balanceTarget(data,order,step,route);if(result.status==='SIN_OPERARIOS')throw failure('Selecciona primero los operarios que realizarán esta operación.');if(result.status==='DATOS_PENDIENTES')throw failure('Completa las eficiencias y los otros repartos de estas personas para calcular su saldo.');
+ return{...result,parallel:sizing,draft:{orderId,styleOperationId:stepId,moduleId:route.moduleId,workers:result.assignments.map(row=>({...row,active:true}))},message:result.status==='EQUILIBRADA'?'Meta repartida según la eficiencia y las otras cargas de cada persona.':'El reparto utiliza la capacidad disponible; todavía faltan '+result.metrics.missingUnits+' unidades por cubrir.'};
+}
 async function save(payload){
  object(payload,['input','revision','confirmed']);if(payload.confirmed!==true)throw failure('Pulsa Guardar análisis para conservar este cálculo.');const dayId=validator.big(payload.input?.dayId);
  return repository.transaction(dayId,async scope=>{const snapshot=await repository.snapshot(dayId,scope),records=await admin.data(scope);if(!snapshot)throw failure('La jornada ya no está disponible.');const value=build(snapshot,records,payload.input);if(value.revision!==payload.revision)throw Object.assign(new Error('Los datos cambiaron. Actualiza el cálculo antes de guardar.'),{status:409});
-  for(const draft of draftsFor(snapshot,payload.input.operationsDraft)){const previous=snapshot.routes.find(r=>r.active&&r.orderId===draft.orderId&&r.styleOperationId===draft.styleOperationId),old=previous?snapshot.assignments.filter(a=>a.active&&a.routeId===previous.id):[],workers=[...draft.workers.map(w=>({...w,assignedMinutes:w.assignedMinutes===undefined?old.find(a=>a.workerId===w.workerId)?.assignedMinutes??null:w.assignedMinutes})),...old.filter(a=>!draft.workers.some(w=>w.workerId===a.workerId)).map(a=>({workerId:a.workerId,active:false}))];await repository.saveAssignments(scope,draft.orderId,[{...draft,workers,routeId:previous?.id,newRoute:!previous||previous.moduleId!==draft.moduleId}]);}
-  const savedValue=(payload.input.operationsDraft||[]).length?build(await repository.snapshot(dayId,scope),records,{dayId,minutesByWorker:payload.input.minutesByWorker}):value;
+  const confirmed=[...(payload.input.operationsDraft||[])];for(const op of value.operations.filter(op=>op.balance?.appliedAutomatically)){if(confirmed.some(row=>same(row.orderId,op.orderId)&&same(row.styleOperationId,op.styleOperationId)))continue;confirmed.push({orderId:op.orderId,styleOperationId:op.styleOperationId,moduleId:op.moduleId,workers:op.assigned.map(person=>({workerId:person.workerId,units:person.units,active:true}))});}
+  for(const draft of draftsFor(snapshot,confirmed)){const previous=snapshot.routes.find(r=>r.active&&r.orderId===draft.orderId&&r.styleOperationId===draft.styleOperationId),old=previous?snapshot.assignments.filter(a=>a.active&&a.routeId===previous.id):[],workers=[...draft.workers.map(w=>({...w,assignedMinutes:w.assignedMinutes===undefined?old.find(a=>a.workerId===w.workerId)?.assignedMinutes??null:w.assignedMinutes})),...old.filter(a=>!draft.workers.some(w=>w.workerId===a.workerId)).map(a=>({workerId:a.workerId,active:false}))];await repository.saveAssignments(scope,draft.orderId,[{...draft,workers,routeId:previous?.id,newRoute:!previous||previous.moduleId!==draft.moduleId}]);}
+  const savedValue=confirmed.length?build(await repository.snapshot(dayId,scope),records,{dayId,minutesByWorker:payload.input.minutesByWorker}):value;
   const existing=await repository.existing(scope,savedValue.revision);return existing||repository.saveAnalysis(scope,savedValue.capture,savedValue.result,savedValue.revision);
  });
 }
-module.exports={build,preview,save};
+module.exports={build,preview,save,balance};

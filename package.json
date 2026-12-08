@@ -6,7 +6,9 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
+    "start:lan": "node scripts/start-lan.js",
     "dev": "nodemon src/server.js",
+    "dev:lan": "nodemon scripts/start-lan.js",
     "test": "node --test",
     "db:migrate": "node scripts/migrate.js"
   },

@@ -2,7 +2,7 @@ const {createHash}=require('node:crypto');
 const repository=require('../repositories/daily.repository');
 const engine=require('./daily-engine');
 const validator=require('../validators/daily');
-const {failure}=require('../validators/input');
+const {failure,object}=require('../validators/input');
 const {R,sum}=require('../utils/fraction');
 const {allowsArea}=require('../utils/module-scope');
 const missing=()=>Object.assign(new Error('Jornada u orden diaria no encontrada.'),{status:404});
@@ -10,6 +10,10 @@ async function snapshot(dayId,scope=null){const value=await repository.snapshot(
 async function day(dayId){return snapshot(validator.big(dayId,'Jornada'));}
 async function saveDay(payload,dayId=null){const value=validator.day(payload);if(dayId){dayId=validator.big(dayId);return repository.transaction(dayId,async scope=>{const result=await repository.saveDay(value,dayId,scope);if(!result)throw missing();return result;});}return repository.saveDay(value);}
 async function availability(dayId,payload){dayId=validator.big(dayId);const rows=validator.availability(payload);return repository.transaction(dayId,async scope=>{const data=await snapshot(dayId,scope);for(const row of rows)if(!data.workers.some(worker=>worker.id===row.workerId))throw failure('Selecciona un operario registrado.');await repository.availability(scope,dayId,rows);return{saved:true};});}
+async function concludeOrder(orderId,payload={}){
+ object(payload,[]);orderId=validator.big(orderId,'Orden diaria');const dayId=await repository.orderDay(orderId);if(!dayId)throw missing();
+ return repository.transaction(dayId,async scope=>{if(!await repository.concludeOrder(scope,dayId,orderId))throw missing();return{id:orderId,dayId,active:false,message:'Orden concluida. Ya no cuenta en las cargas activas; su distribución e historial se conservaron.'};});
+}
 async function removeOrder(orderId){
  orderId=validator.big(orderId,'Orden diaria');const dayId=await repository.orderDay(orderId);if(!dayId)throw missing();
  const inUse=()=>Object.assign(new Error('La orden tiene análisis guardados o referencias que deben conservarse. Puedes desactivarla desde Editar, quitando la marca Activa.'),{status:409});
@@ -49,4 +53,4 @@ async function budgets(dayId,payload){dayId=validator.big(dayId);const rows=vali
 async function authorizations(dayId,payload){dayId=validator.big(dayId);const rows=validator.authorizations(payload);return repository.transaction(dayId,async scope=>{const data=await snapshot(dayId,scope);if(rows.some(row=>!data.workers.some(worker=>worker.id===row.workerId)||!data.modules.some(module=>module.id===row.moduleId&&module.active)))throw failure('Revisa los operarios y líneas autorizados.');await repository.authorizations(scope,dayId,rows);return{saved:true};});}
 async function calculate(payload){const request=validator.analysis(payload);return repository.transaction(request.dayId,async scope=>{const data=await snapshot(request.dayId,scope),input={version:engine.VERSION,snapshot:data,request},hash=createHash('sha256').update(JSON.stringify(input)).digest('hex');const previous=await repository.existing(scope,hash);if(previous)return previous;const result=engine.analyze(data,request);return repository.saveAnalysis(scope,input,result,hash);});}
 async function stored(analysisId){const result=await repository.stored(validator.big(analysisId));if(!result)throw missing();return result;}
-module.exports={days:repository.days,day,saveDay,availability,saveOrder,removeOrder,orderDetails,assignments,budgets,authorizations,calculate,stored,history:dayId=>repository.history(validator.big(dayId))};
+module.exports={days:repository.days,day,saveDay,availability,saveOrder,concludeOrder,removeOrder,orderDetails,assignments,budgets,authorizations,calculate,stored,history:dayId=>repository.history(validator.big(dayId))};

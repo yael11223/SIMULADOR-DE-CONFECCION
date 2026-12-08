@@ -14,6 +14,21 @@ window.SACOP = (() => {
     return (match[1] && scaled ? '-' : '') + new Intl.NumberFormat('es-MX').format(whole) + (fraction ? '.' + fraction : '');
   };
   const percent = value => value == null ? '—' : number(value) + ' %';
+  function timeBalance(summary) {
+    const pending = { label: 'Tiempo libre', value: 'Por definir', overloaded: false };
+    const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(summary?.remainingMinutes ?? ''));
+    if (!match) return pending;
+    try {
+      const exact = summary.exact?.remainingMinutes, decimals = match[3] || '';
+      const numerator = BigInt(exact?.numerator ?? (match[1] + match[2] + decimals));
+      const denominator = exact ? BigInt(exact.denominator) : 10n ** BigInt(decimals.length);
+      if (denominator <= 0n) return pending;
+      const overloaded = numerator < 0n, magnitude = overloaded ? -numerator : numerator;
+      // Convert the exact minute balance, rounding only the displayed seconds.
+      const seconds = (magnitude * 120n + denominator) / (2n * denominator);
+      return { label: overloaded ? 'Tiempo excedido' : 'Tiempo libre', value: number(String(seconds / 60n), 0) + ' min ' + String(seconds % 60n).padStart(2, '0') + ' s', overloaded };
+    } catch { return pending; }
+  }
   const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   // Saved analyses retain their original data and technical keys. Translate
   // only their generated labels at display time, without changing calculations.
@@ -50,5 +65,5 @@ window.SACOP = (() => {
     return body.data;
   }
   const metric = (label, value) => `<div class="metric"><span>${escape(label)}</span><strong>${escape(value)}</strong></div>`;
-  return { escape, number, percent, normalize, lineName, moduleScope, analysisMessage, badge, empty, table, message, api, metric };
+  return { escape, number, percent, timeBalance, normalize, lineName, moduleScope, analysisMessage, badge, empty, table, message, api, metric };
 })();

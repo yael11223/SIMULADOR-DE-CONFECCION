@@ -20,6 +20,12 @@ test('Órdenes, distribuciones y resultados usan parámetros y conservan filas a
  assert.ok(fake.calls.filter(c=>/^(UPDATE|INSERT) /.test(c.query)).every(c=>c.scope));
 });
 
+test('Concluir actualiza únicamente Activa con parámetros exactos y conserva cantidades, líneas e historial',async t=>{
+ const fake=setup(t),scope={},id='9223372036854775807';await repository.concludeOrder(scope,'7',id);
+ assert.equal(fake.calls.length,1);const{query,values,types}=fake.calls[0];assert.equal(fake.calls[0].scope,scope);assert.deepEqual(values,{day:'7',order:id});assert.equal(types.order,'varchar(20)');assert.ok(!query.includes(id));
+ assert.match(query,/UPDATE dbo\.OrdenDiaria SET Activa=0 OUTPUT/);assert.match(query,/WHERE OrdenDiariaId=@order AND JornadaId=@day;/);assert.ok(!/DELETE|INSERT INTO|CantidadPrendas|OrdenDiariaModulo|AnalisisJornada|AsignacionDiaria/.test(query));
+});
+
 test('El borrado usa parámetros exactos y limita las dependencias a una orden sin tocar el historial',async t=>{
  const fake=setup(t),scope={},original=fake.sql.Request.prototype.query;
  t.mock.method(fake.sql.Request.prototype,'query',async function(query){await original.call(this,query);return{recordset:[{changed:1,used:0}]};});

@@ -3,7 +3,7 @@
  const columns=[
   {label:'Orden diaria',render:r=>'#'+e(r.orderId)},{label:'Estilo',render:r=>e(r.styleCode)},
   {label:'Módulo',render:r=>e(r.areaName)},{label:'Línea',render:r=>e(S.lineName(r.moduleName))},{label:'Operación',render:r=>e(r.operationName)},
-  ...[['quantity','Cantidad asignada',n],['sam','SAM estándar',v=>n(v,8)],['standardTask','Tarea estándar al 100 %',n],['efficiency','Eficiencia actual',p],['deficiency','Deficiencia',p],['standardMinutes','Minutos estándar',n],['standardPct','% estándar',p],['adjustedSam','SAM ajustado',v=>n(v,8)],['adjustedMinutes','Minutos ajustados',n],['adjustedPct','% ajustado',p],['additionalTime','Tiempo adicional',n],['assignedMinutes','Minutos operativos registrados',n],['estimatedUnits','Unidades estimadas',n]].map(([key,label,format])=>({label,number:true,render:r=>format(r.metrics[key])}))
+  ...[['quantity','Cantidad asignada',n],['sam','SAM estándar',v=>n(v,8)],['standardTask','Tarea estándar al 100 %',n],['efficiency','Eficiencia actual',p],['deficiency','Deficiencia',p],['standardMinutes','Minutos estándar',n],['standardPct','% estándar',p],['adjustedSam','SAM realidad',v=>n(v,8)],['adjustedMinutes','Minutos realidad',n],['adjustedPct','% realidad',p],['additionalTime','Tiempo adicional',n],['assignedMinutes','Minutos operativos registrados',n],['estimatedUnits','Unidades estimadas',n]].map(([key,label,format])=>({label,number:true,render:r=>format(r.metrics[key])}))
  ];
  function graph(worker){
   const chart=worker.chart;if(!chart)return '';
@@ -19,7 +19,7 @@
  function worker(worker){
   const m=worker.summary;
   return '<article class="card worker-card" data-worker="'+e(worker.id)+'"><div class="card-header d-flex justify-content-between gap-3"><h3>'+e(worker.fullName)+'</h3>'+S.badge(worker.state)+'</div><div class="card-body"><div class="metric-grid">'+[
-   ['Minutos disponibles',n(m.availableMinutes)],['Minutos estándar requeridos',n(m.standardMinutes)],['Minutos ajustados requeridos',n(m.adjustedMinutes)],['Carga estándar',p(m.standardLoad)],['Carga acumulada',p(m.accumulatedLoad)],['Minutos restantes',n(m.remainingMinutes)],['Capacidad disponible',p(m.availablePct)],['Sobrecarga',p(m.overloadPct)]
+   ['Minutos disponibles',n(m.availableMinutes)],['Minutos estándar requeridos',n(m.standardMinutes)],['Minutos realidad',n(m.adjustedMinutes)],['Carga estándar',p(m.standardLoad)],['Carga acumulada',p(m.accumulatedLoad)],['Minutos restantes',n(m.remainingMinutes)],['Capacidad disponible',p(m.availablePct)],['Sobrecarga',p(m.overloadPct)]
   ].map(([label,value])=>S.metric(label,value)).join('')+'</div>'+graph(worker)+'</div>'+S.table(columns,worker.operations,'Todas las actividades naturales de '+worker.fullName,'worker-table')+'</article>';
  }
  function moduleCard(module,result){

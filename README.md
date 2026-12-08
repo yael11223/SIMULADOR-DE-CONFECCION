@@ -52,6 +52,48 @@ Bootstrap y [Bootstrap Icons](https://icons.getbootstrap.com/) se sirven desde s
 paquetes instalados, sin depender de una CDN. Esta ampliación incorpora
 bootstrap-icons 1.13.2 y conserva las gráficas SVG existentes.
 
+## Presentar desde un celular en la misma red
+
+Conectar la computadora y el celular a la misma Wi-Fi. También funciona si la
+computadora se conecta a la zona Wi-Fi compartida por el celular.
+
+Desde la carpeta del proyecto, detener la instancia anterior y ejecutar:
+
+```sh
+npm run start:lan
+```
+
+Para desarrollar con reinicio automático y acceso desde la red:
+
+```sh
+npm run dev:lan
+```
+
+Ambos comandos escuchan en 0.0.0.0 y muestran en la consola las direcciones
+**Red local**, con el nombre de cada interfaz. En el celular, abrir en su navegador
+la dirección de **Wi-Fi**, incluyendo http:// y el puerto configurado. Esa dirección
+es la IP de la computadora; localhost sigue siendo el acceso desde la propia PC.
+Mantener la computadora encendida y el servidor en ejecución durante la presentación.
+
+El modo LAN conserva .env y las credenciales existentes. La conexión a SQL Server
+continúa en la computadora; el celular utiliza la misma aplicación y los mismos datos.
+La API acepta las solicitudes del mismo origen en las direcciones locales de la PC,
+manteniendo el bloqueo de sitios externos y puertos distintos. Al cambiar de red,
+volver a ejecutar el comando para consultar la dirección vigente en la consola.
+
+Si Windows bloquea el acceso, permitir Node.js en la red utilizada. Para crear una
+regla limitada a la subred local, ejecutar una vez en PowerShell como administrador
+(ajustar 3000 si PORT es diferente):
+
+```powershell
+New-NetFirewallRule -Name 'SACOP-LAN-3000' -DisplayName 'SACOP - red local (3000)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3000 -RemoteAddress LocalSubnet -Profile Private,Public -Program (Get-Command node.exe).Source
+```
+
+Una Wi-Fi de invitados puede impedir la comunicación entre sus dispositivos. En
+ese caso, utilizar una red que permita esa comunicación o la zona Wi-Fi del celular.
+Estos comandos preparan el acceso en la misma red; el acceso desde redes externas
+requiere una publicación con autenticación y HTTPS.
+
 ## Flujo de uso
 
 1. **Inicio** abre **Órdenes**. Elegir la jornada; si todavía no existe, registrar
@@ -69,9 +111,27 @@ bootstrap-icons 1.13.2 y conserva las gráficas SVG existentes.
 5. Los cambios recalculan las cargas de todas las órdenes activas. Las barras
    incluyen las demás operaciones de cada persona; su disponibilidad se cuenta
    una sola vez. Si falta un reparto, se muestra carga parcial y saldo por definir.
-6. Pulsar el nombre del operario o **Gráficas por operario** dentro del detalle
-   para consultar su gráfica y sus operaciones de la orden, conservando las otras
-   cargas de la jornada en el total.
+   La barra distingue **Línea 1 en azul** y **Línea 2 en naranja**, con porcentajes
+   y saldo libre visibles en el detalle y en las opciones de asignación. Si la carga
+   supera el 100 %, conserva ambos colores, indica la sobrecarga y escala la barra.
+   La cantidad solicitada de la orden se presenta como **Meta**.
+   Cada operación muestra **100 % en jornada completa**: las unidades completas
+   que realizaría una persona dedicando toda la jornada a esa operación al 100 %,
+   calculadas como piso(minutos de jornada / SAM). La ventana individual y la
+   pestaña de gráficas incluyen esa referencia por operación. Es independiente de
+   las unidades asignadas, el saldo de tiempo y la eficiencia medida del operario.
+   Debajo de la barra de cada persona y en su ventana individual aparece el
+   **Tiempo libre** en minutos y segundos, descontando las cargas de todas sus
+   órdenes y líneas. Si rebasa la jornada, muestra **Tiempo excedido**; si falta
+   información, indica **Por definir**. Los segundos se redondean solo al mostrarse.
+6. Pulsar el nombre de una persona para abrir una ventana con su gráfica individual
+   y todas sus actividades asignadas en la jornada, incluidas otras órdenes, estilos
+   y líneas. También se puede consultar a una persona desde las opciones antes de
+   asignarla. Cerrar la ventana conserva la búsqueda, el borrador y el punto de trabajo.
+   La pestaña **Gráficas por operario** sigue disponible para la consulta de la orden.
+   El buscador de operaciones permanece fijo al desplazarse y ofrece **Ir arriba**.
+   Los encabezados usan **% realidad**, **SAM realidad** y **Minutos realidad** en
+   lugar de ajustado; se conservan los cálculos y la comparación con el estándar.
 7. Pulsar **Guardar análisis** únicamente cuando se quiera conservar el resultado.
    Este botón guarda las asignaciones manuales del borrador y una captura del
    análisis en una transacción. Abrir una orden, cambiar de vista, elegir operarios
@@ -79,6 +139,14 @@ bootstrap-icons 1.13.2 y conserva las gráficas SVG existentes.
 8. Para revisar capturas anteriores, desplegar **Consultar análisis que guardaste**.
    La configuración de disponibilidad individual y ausencias se encuentra en
    **Configurar jornada**. Los catálogos permanecen en Administración.
+9. Al terminar una orden, pulsar **Concluir orden** en su tarjeta. Se abre una
+   ventana con su número, estilo, cantidad y líneas para confirmar la acción.
+   **Cancelar** o cerrar la ventana conserva la orden activa; solo el botón
+   **Concluir orden** de la ventana envía la solicitud. Después queda marcada
+   como **Concluida**, deja de contar en las órdenes activas y en las cargas de
+   las personas. Se conservan la meta, las líneas, las asignaciones y los análisis
+   anteriores. La conclusión cambia únicamente Activa a false, sin generar otro
+   análisis. Para corregir una conclusión accidental, abrir Editar y marcar Activa.
 
 El menú ya no tiene un dashboard ni una página separada de carga por operario.
 Las direcciones anteriores redirigen a Órdenes, conservando jornada y orden.
@@ -326,6 +394,7 @@ Editar los catálogos no altera las capturas anteriores.
 | PUT /api/days/:id/labor-minutes | Distribución de minutos considerados. |
 | PUT /api/days/:id/support-authorizations | Autorización explícita de apoyo. |
 | POST /api/daily-orders | Crear orden con dayId, styleId, quantity y moduleIds. |
+| POST /api/daily-orders/:id/conclude | Concluir la orden con JSON {}; cambia solo Activa a false, conservando su distribución e historial. Repetir la solicitud no duplica registros. |
 | GET/PUT /api/daily-orders/:id | Detalle/edición de orden. |
 | DELETE /api/daily-orders/:id | Eliminar orden y distribución sin análisis; conserva historia y responde 409 si tiene referencias. |
 | PUT /api/daily-orders/:id/allocations | Operaciones, cantidades y minutos registrados. |
@@ -361,6 +430,11 @@ sin revertir el checkout ni sustituir la arquitectura.
 Todas las pantallas utilizan la misma navegación lateral contraíble, encabezado,
 estados, formularios modales, confirmaciones, tablas paginadas y diseño responsivo.
 Los componentes se comparten en public/js/ui.js y public/css/admin.css.
+El emblema transparente se sirve desde public/images/sacop-emblema.png y se muestra
+en tamaño compacto junto al nombre SACOP en la barra lateral de todas las pantallas.
+Al contraer el menú permanece el emblema; en móvil también aparece en la cabecera.
+Sobre el menú oscuro se utiliza su presentación monocromática clara mediante CSS.
+El logotipo completo y el emblema transparente se conservan en output/imagegen/.
 La paginación es de presentación; no limita la cantidad de relaciones SQL.
 
 Operación, trabajador, estilo, módulo y línea se relacionan por sus IDs y llaves
@@ -452,11 +526,16 @@ circular con las contribuciones de las líneas y la capacidad disponible.
 
 La proyección usa el motor conjunto existente, con estas reglas:
 
-- Una operación con un solo responsable natural habitual utiliza la cantidad de
-  su orden por las ejecuciones de esa operación. Es una propuesta de carga que no
-  crea asignaciones ni minutos trabajados en SQL.
-- Varios responsables requieren repartir sus unidades. No se asigna la orden
-  completa a cada persona; la gráfica identifica la carga conocida como parcial.
+- Una operación que cabe en un puesto al 100 % y tiene un solo responsable habitual
+  utiliza la cantidad de su orden por las ejecuciones de esa operación. Una
+  eficiencia individual baja mantiene visible su sobrecarga y no activa por sí
+  sola puestos adicionales.
+- Cuando la meta exige varios puestos incluso al 100 %, las propuestas habituales
+  nuevas reparten las unidades entre los responsables elegidos, según sus eficiencias
+  medidas y las otras cargas conocidas. Si el saldo no se puede determinar, el
+  reparto queda pendiente. Nunca se asigna la orden completa a cada persona.
+- Las demás operaciones con varios responsables requieren indicar su reparto;
+  la gráfica identifica las cantidades desconocidas como carga parcial.
 - Las rutas y cantidades capturadas en la orden prevalecen sobre las propuestas.
   Si una orden admite varias líneas y no hay una línea inequívoca por operación,
   queda pendiente definir su ejecución.
@@ -473,6 +552,42 @@ La proyección usa el motor conjunto existente, con estas reglas:
 Las operaciones pendientes muestran sus opciones de asignación y unidades en
 el mismo detalle de la orden. La proyección conserva el historial, las cantidades originales,
 los SAM, las eficiencias y la fórmula de eficiencia global estimada.
+
+### Puestos en paralelo y equilibrio de la meta
+
+El servicio independiente src/services/operation-capacity.service.js determina
+primero si una operación necesita varios puestos con eficiencia de referencia del
+100 %. Utiliza las unidades requeridas del estilo, incluyendo sus ejecuciones por
+prenda, y los minutos de la jornada:
+
+```text
+UNIDADES_COMPLETAS_POR_PUESTO = piso(MINUTOS_JORNADA / SAM)
+PUESTOS_MINIMOS = techo(UNIDADES_REQUERIDAS / UNIDADES_COMPLETAS_POR_PUESTO)
+```
+
+Solo si el mínimo supera uno aparece el aviso y **Equilibrar reparto** en esa
+operación. El mínimo supone puestos disponibles durante toda la jornada al 100 %;
+las eficiencias medidas, ausencias y las otras cargas pueden exigir más personas.
+Si un puesto no completa ni una unidad en la jornada, no se inventa un número de
+puestos que resuelva esa limitación.
+
+Por ejemplo, DESHEBRAR Y REVISAR PRENDA COMPLETA, con SAM 2.4637 y 680 minutos,
+permite 276 unidades completas por puesto al 100 %. Para 1000 prendas necesita
+al menos cuatro puestos. Con eficiencias 95 %, 95 %, 85 % y 95 %, y sin otras
+cargas, el reparto propuesto es 257, 257, 229 y 257: suma las mismas 1000 prendas.
+
+**Equilibrar reparto** actúa solo sobre las personas seleccionadas con habilidad
+registrada. Su capacidad es el saldo de su única disponibilidad diaria, después
+de descontar las otras operaciones y líneas, dividido entre SAM / eficiencia
+decimal. Distribuye unidades enteras para equilibrar su ocupación total sin
+rebasar ese saldo. Si la capacidad no alcanza, muestra las unidades faltantes;
+si faltan eficiencias o repartos necesarios, deja el cálculo pendiente.
+
+Las cantidades capturadas y los borradores manuales se conservan hasta pulsar
+**Equilibrar reparto**. Tanto el reparto automático de nuevas propuestas como el
+solicitado con el botón se guardan únicamente al pulsar **Guardar análisis**.
+Añadir puestos conserva una sola operación del estilo y no cambia su SAM, sus
+ejecuciones por prenda, las habilidades ni los minutos realmente trabajados.
 
 Al elegir un estilo en Órdenes diarias se consulta su ruta existente y se presentan
 su resumen y líneas de los módulos correspondientes. No se vuelven a capturar sus
@@ -535,7 +650,8 @@ ya registrada reutiliza el resultado sin duplicar escrituras.
 | GET /api/admin/data | Catálogos compartidos desde SQL Server. |
 | GET /api/admin/overview | Indicadores administrativos reales. |
 | POST /api/admin/worker-loads/preview | Calcula el borrador y las opciones con carga global sin escribir datos. |
-| POST /api/admin/worker-loads/save | Exige confirmación y revisión vigente; guarda asignaciones manuales y análisis en una transacción. |
+| POST /api/admin/worker-loads/balance | Recibe input, orderId, styleOperationId y revision; devuelve un reparto en borrador sin escribir datos. |
+| POST /api/admin/worker-loads/save | Exige confirmación y revisión vigente; guarda los repartos confirmados y el análisis en una transacción. |
 | GET /api/admin/operations?minutes=VALOR | Operaciones y tarea estándar de referencia calculada en backend. |
 | GET /api/admin/workers/:id | Perfil y habilidades con datos del catálogo. |
 | DELETE /api/admin/workers/:id | Eliminar perfil y habilidades sin uso; rechaza registros de jornada o producción con 409. |
@@ -563,7 +679,7 @@ servicios daily-engine, global-efficiency ni support.
 npm test
 ```
 
-Resultado de esta entrega: **159 pruebas automatizadas aprobadas, sin fallos**.
+Resultado de esta entrega: **190 pruebas automatizadas aprobadas, sin fallos**.
 Se conservan las pruebas del motor y se amplían las administrativas, de importación
 y de flujos completos entre la interfaz, API y repositorios en memoria.
 El borrado de operarios verifica confirmación/cancelación, selección de una sola

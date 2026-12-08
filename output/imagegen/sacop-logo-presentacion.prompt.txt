@@ -1,0 +1,11 @@
+Generado con la herramienta integrada imagegen a partir del emblema de SACOP.
+
+Use case: logo-brand, edit of the supplied existing SACOP emblem.
+Create a polished presentation-ready vertical logo lockup using exactly the provided circular trousers-and-production-bars emblem. Preserve the emblem's identity, shapes, proportions and its navy blue and teal colors. Center the emblem in the upper portion, at a balanced size, then add the name BELOW it, not beside it.
+Text verbatim, in this exact hierarchy:
+Large bold elegant sans-serif wordmark: "SACOP"
+Below it, smaller but clearly legible, two centered lines:
+"Sistema de Análisis de Capacidad"
+"y Optimización de Producción"
+Use navy blue for all lettering. Spell the Spanish words and accents correctly. Keep comfortable spacing between emblem, wordmark and full name, generous outer margins, and a clean professional composition appropriate for a PowerPoint title slide.
+Genuinely transparent background with alpha, including outside the emblem and between design elements; no white rectangular background, no simulated checkerboard, no mockup, no page or slide frame, no additional words, no watermark, no shadows. Clean up stray edge pixels while preserving the exact recognizable emblem. High resolution, approximately square composition.

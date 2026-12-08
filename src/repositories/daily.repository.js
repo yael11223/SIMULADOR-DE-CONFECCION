@@ -31,6 +31,10 @@ async function snapshot(dayId,scope=null){
 async function saveDay(value,dayId=null,scope=null){const sql=database.getSql(),req=await request(scope);req.input('name',sql.NVarChar(100),value.name).input('date',sql.Date,value.date).input('minutes',sql.VarChar(80),value.minutes).input('active',sql.Bit,value.active);if(dayId){id(req,'day',dayId);const result=await req.query('UPDATE dbo.JornadaProduccion SET Nombre=@name,Fecha=@date,MinutosNetos=CONVERT(decimal(12,4),@minutes),Activa=@active WHERE JornadaId=@day;SELECT @@ROWCOUNT AS Changed;');return result.recordset[0].Changed?{id:dayId}:null;}return(await req.query('INSERT dbo.JornadaProduccion(Nombre,Fecha,MinutosNetos,Activa) OUTPUT CONVERT(varchar(20),INSERTED.JornadaId) AS id VALUES(@name,@date,CONVERT(decimal(12,4),@minutes),@active);')).recordset[0];}
 async function availability(scope,dayId,rows){const sql=database.getSql();for(const row of rows){const req=await request(scope);id(req,'day',dayId);req.input('worker',sql.Int,Number(row.workerId)).input('minutes',sql.VarChar(80),row.minutes).input('absent',sql.Bit,row.absent);await req.query('UPDATE dbo.DisponibilidadIndividual SET MinutosDisponibles=CONVERT(decimal(12,4),@minutes),Ausente=@absent WHERE JornadaId=@day AND OperarioId=@worker;IF @@ROWCOUNT=0 INSERT dbo.DisponibilidadIndividual(JornadaId,OperarioId,MinutosDisponibles,Ausente) VALUES(@day,@worker,CONVERT(decimal(12,4),@minutes),@absent);');}}
 async function orderDay(orderId){const req=await request();id(req,'order',orderId);const row=(await req.query('SELECT CONVERT(varchar(20),JornadaId) AS id FROM dbo.OrdenDiaria WHERE OrdenDiariaId=@order;')).recordset[0];return row?.id??null;}
+async function concludeOrder(scope,dayId,orderId){
+ const req=await request(scope);id(req,'day',dayId);id(req,'order',orderId);
+ return(await req.query('UPDATE dbo.OrdenDiaria SET Activa=0 OUTPUT CONVERT(varchar(20),INSERTED.OrdenDiariaId) AS id WHERE OrdenDiariaId=@order AND JornadaId=@day;')).recordset[0]??null;
+}
 async function removeOrder(scope,dayId,orderId){
  const req=await request(scope);id(req,'day',dayId);id(req,'order',orderId);
  // The caller holds the journal lock. Lock this order as well so new analysis
@@ -68,4 +72,4 @@ async function saveAnalysis(scope,input,result,hash){const sql=database.getSql()
 }
 async function stored(analysisId){const req=await request();id(req,'analysis',analysisId);const row=(await req.query('SELECT CONVERT(varchar(20),AnalisisJornadaId) AS id,CreadoEn AS createdAt,ResultadoJSON AS result FROM dbo.AnalisisJornada WHERE AnalisisJornadaId=@analysis;')).recordset[0];return row?{...row,result:JSON.parse(row.result)}:null;}
 async function history(dayId){const req=await request();id(req,'day',dayId);return(await req.query('SELECT TOP(20) CONVERT(varchar(20),AnalisisJornadaId) AS id,Tipo AS type,NombreEscenario AS scenarioName,Estado AS state,CreadoEn AS createdAt FROM dbo.AnalisisJornada WHERE JornadaId=@day ORDER BY AnalisisJornadaId DESC;')).recordset;}
-module.exports={days,transaction,snapshot,saveDay,availability,orderDay,removeOrder,saveOrder,saveAssignments,budgets,authorizations,existing,saveAnalysis,stored,history};
+module.exports={days,transaction,snapshot,saveDay,availability,orderDay,concludeOrder,removeOrder,saveOrder,saveAssignments,budgets,authorizations,existing,saveAnalysis,stored,history};

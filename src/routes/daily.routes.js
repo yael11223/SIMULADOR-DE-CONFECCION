@@ -13,6 +13,7 @@ router.get('/days/:id/analyses', controller.history);
 router.post('/daily-orders', jsonWrite, controller.createOrder);
 router.get('/daily-orders/:id', controller.order);
 router.put('/daily-orders/:id', jsonWrite, controller.updateOrder);
+router.post('/daily-orders/:id/conclude', jsonWrite, controller.concludeOrder);
 router.delete('/daily-orders/:id', jsonWrite, controller.removeOrder);
 router.put('/daily-orders/:id/allocations', jsonWrite, controller.assignments);
 router.post('/daily-analyses', jsonWrite, controller.calculate);
