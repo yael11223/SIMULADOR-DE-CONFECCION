@@ -1,6 +1,7 @@
 require('dotenv').config({ quiet: true });
 
 const app = require('./app');
+const { closePool } = require('./config/database');
 
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || '127.0.0.1';
@@ -20,8 +21,14 @@ server.on('error', error => {
   process.exitCode = 1;
 });
 
+let closing = false;
 function shutdown() {
-  server.close(() => { process.exitCode = 0; });
+  if (closing) return;
+  closing = true;
+  server.close(async error => {
+    try { await closePool(); process.exitCode = error ? 1 : 0; }
+    catch { console.error('No fue posible cerrar la conexión de SQL Server.'); process.exitCode = 1; }
+  });
 }
 
 process.once('SIGINT', shutdown);

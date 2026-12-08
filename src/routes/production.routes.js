@@ -1,0 +1,10 @@
+const router = require('express').Router();
+const controller = require('../controllers/production.controller');
+const jsonWrite = require('../middlewares/json-write');
+router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+router.get('/styles', controller.styles);
+router.get('/styles/:id', controller.details);
+router.get('/styles/:id/analyses', controller.history);
+router.post('/analyses', jsonWrite, (_req, res) => res.status(409).json({ message: 'Registra una jornada y utiliza /api/daily-analyses para acumular todas las órdenes activas. Los análisis anteriores siguen disponibles para consulta.' }));
+router.get('/analyses/:id', controller.stored);
+module.exports = router;

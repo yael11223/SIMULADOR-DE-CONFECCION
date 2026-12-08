@@ -1,75 +1,820 @@
-# SACOP — Entorno de Node.js
+# SACOP — Órdenes diarias y cargas acumuladas
 
-Base del backend con Node.js y Express.
+SACOP utiliza Node.js, Express, SQL Server, Bootstrap y Bootstrap Icons para administrar
+la información de confección y analizar conjuntamente
+las órdenes activas de una jornada. La disponibilidad pertenece a cada persona:
+no se reinicia al consultar otro estilo, orden o línea.
 
-## Requisitos e instalación
+La interfaz usa **Módulos** para clasificar las operaciones (Preparación delantero,
+Preparación trasero y Ensamble) y **Líneas** para los grupos que las ejecutan
+(Línea 1 y Línea 2). Los nombres anteriores eran Áreas y Módulos, respectivamente.
+Para mantener la compatibilidad, se conservan las rutas de la API y los campos
+internos: AreaId identifica el módulo y ModuloId identifica la línea.
 
-- Node.js 24 o superior.
-- npm.
+## Instalación y ejecución
 
-Desde la carpeta del proyecto:
+Requisitos: Node.js 24 o superior, npm y Microsoft SQL Server. La autenticación
+de Windows requiere el paquete opcional msnodesqlv8 y ODBC Driver 18 for SQL Server.
 
 ```sh
 npm install
 ```
 
-Si todavía no existe `.env`, crearlo a partir de `.env.example`.
+Si no existe, crear .env a partir de .env.example y configurar una conexión real.
+Conservar las credenciales existentes. .env y node_modules están excluidos de Git.
 
-| Variable | Valor inicial | Uso |
-| --- | --- | --- |
-| `PORT` | `3000` | Puerto del servidor HTTP. |
-| `HOST` | `127.0.0.1` | Dirección de escucha para desarrollo local. |
+| Variable | Uso |
+| --- | --- |
+| PORT | Puerto HTTP; 3000 inicialmente. |
+| HOST | Dirección HTTP; 127.0.0.1 para desarrollo local. |
+| NODE_ENV | development o production. |
+| DB_AUTHENTICATION | sql o windows. |
+| DB_SERVER | Servidor o instancia SQL Server real. |
+| DB_PORT | Puerto TCP; 1433 por defecto. Una instancia nombrada o lpc: utiliza su transporte configurado. |
+| DB_DATABASE | SACOP. |
+| DB_USER, DB_PASSWORD | Credenciales reales en modo sql; no se requieren en modo windows. |
+| DB_ENCRYPT | Cifrado configurable, true por defecto. |
+| DB_TRUST_SERVER_CERTIFICATE | false por defecto; confiar en un certificado local solo corresponde a desarrollo. |
+| DB_ODBC_DRIVER | ODBC Driver 18 for SQL Server por defecto. |
 
-`.env` y `node_modules` están excluidos mediante `.gitignore`.
-
-## Ejecución
-
-Desarrollo, con reinicio automático al cambiar el código:
+En esta computadora se comprobó la instancia MSSQLSERVEREXP mediante la sesión
+de Windows y el transporte local lpc:. No se inventan usuarios ni contraseñas.
+En producción el backend exige cifrado y validación de certificados.
 
 ```sh
+npm run db:migrate
 npm run dev
 ```
 
-Ejecución normal:
+Abrir <http://localhost:3000/>. También está disponible `npm start`.
+Detener con Ctrl+C cierra el servidor y el pool. Reiniciar después de cambiar .env.
+Bootstrap y [Bootstrap Icons](https://icons.getbootstrap.com/) se sirven desde sus
+paquetes instalados, sin depender de una CDN. Esta ampliación incorpora
+bootstrap-icons 1.13.2 y conserva las gráficas SVG existentes.
 
-```sh
-npm start
-```
+## Flujo de uso
 
-Detener con `Ctrl+C`. Reiniciar el servidor después de modificar `.env`.
+1. **Inicio** abre **Órdenes**. Elegir la jornada; si todavía no existe, registrar
+   su fecha, nombre y minutos netos.
+2. Pulsar **Nueva orden**, elegir estilo, cantidad de prendas y línea de producción.
+   Al crearla se abren sus operaciones en esa misma pantalla. Una cantidad distinta
+   para otra línea se registra como otra orden.
+3. Pulsar **Línea 1** o **Línea 2** en una tarjeta para desplegar las operaciones
+   que pertenecen al estilo. Los responsables naturales habituales aparecen
+   asignados. Si varias personas comparten una operación, repartir sus unidades.
+4. Abrir **Asignar / cambiar operario** para ver personas con una habilidad activa
+   en esa operación, su eficiencia y las barras de carga y saldo de la jornada.
+   Seleccionar una persona y ajustar sus unidades. Una habilidad adicional puede
+   utilizarse como asignación manual para esa orden sin cambiar su marca natural.
+5. Los cambios recalculan las cargas de todas las órdenes activas. Las barras
+   incluyen las demás operaciones de cada persona; su disponibilidad se cuenta
+   una sola vez. Si falta un reparto, se muestra carga parcial y saldo por definir.
+6. Pulsar el nombre del operario o **Gráficas por operario** dentro del detalle
+   para consultar su gráfica y sus operaciones de la orden, conservando las otras
+   cargas de la jornada en el total.
+7. Pulsar **Guardar análisis** únicamente cuando se quiera conservar el resultado.
+   Este botón guarda las asignaciones manuales del borrador y una captura del
+   análisis en una transacción. Abrir una orden, cambiar de vista, elegir operarios
+   y calcular no guarda análisis automáticamente.
+8. Para revisar capturas anteriores, desplegar **Consultar análisis que guardaste**.
+   La configuración de disponibilidad individual y ausencias se encuentra en
+   **Configurar jornada**. Los catálogos permanecen en Administración.
 
-## Comprobación
+El menú ya no tiene un dashboard ni una página separada de carga por operario.
+Las direcciones anteriores redirigen a Órdenes, conservando jornada y orden.
+La creación y edición de órdenes se guardan al enviar su formulario; los cambios
+de distribución muestran **Cambios sin guardar** hasta guardar el análisis.
+Cerrar o recargar la página antes de guardar descarta ese borrador.
 
-Abrir <http://localhost:3000/api/health> o ejecutar en PowerShell:
+Las migraciones no crean personas, estilos, órdenes, eficiencias ni producción
+de ejemplo. Las pruebas automatizadas utilizan datos sintéticos en memoria.
+La información proporcionada por el usuario se incorpora mediante importaciones
+validadas. Las cargas reales realizadas se documentan más adelante.
 
-```powershell
-Invoke-RestMethod -Uri http://localhost:3000/api/health
-```
+| Pantalla | Dirección | Función |
+| --- | --- | --- |
+| Inicio / Órdenes | / o /ordenes.html | Crear órdenes, desplegar sus líneas, asignar personas y consultar cargas y gráficas. |
+| Direcciones anteriores | /dashboard.html y /cargas-operarios.html | Redirigen a Órdenes. |
+| Operaciones | /operaciones.html | Registro, edición, desactivación, SAM, módulos, búsqueda y tarea estándar de referencia. |
+| Operarios y habilidades | /operarios.html | Perfiles y habilidades, módulos derivados de las actividades naturales y asignación a una o ambas líneas. |
+| Detalle de operario | /operario.html?id=ID | Selección múltiple de operaciones, eficiencia individual, naturales y retiro seguro de habilidades. |
+| Estilos | /estilos.html | Administración de estilos y acceso a sus operaciones. |
+| Ruta de estilo | /estilo-operaciones.html?id=ID | Secuencia, repeticiones, estado, filtros por módulo y SAM acumulado. |
+| Módulos y líneas | /areas-modulos.html | Administración de módulos/líneas y consulta de trabajadores, operaciones, estilos y órdenes. |
+| Responsables de una línea | /linea.html?id=ID | Operaciones del estilo seleccionado y sus responsables habituales en esa línea. |
+| Integración | /integracion.html | Lectura CSV, mapeo, validación, vista previa y autorización de escrituras. |
+| Detalle de estilo/orden | /estilo.html?id=ID&orderId=ORDEN | Distribución por operación/persona y consulta de actividades naturales. |
+| Configuración de jornada | /jornada.html?id=JORNADA | Disponibilidad individual, minutos considerados y autorizaciones. |
+| Análisis por línea | /produccion.html?view=modulos | Tarea diaria, producción estimada y carga de cada línea. |
+| Cuellos de botella | /produccion.html?view=cuellos | Restricciones naturales, sobrecargas y datos pendientes. |
+| Recomendaciones | /produccion.html?view=recomendaciones | Apoyos autorizados, sin reasignaciones automáticas. |
+| Casos extraordinarios | /produccion.html?view=escenarios | Historial y creación de escenarios independientes de ausencias. |
+| Informe completo | /analisis.html?id=ANALISIS | Órdenes, líneas, trabajadores, gráficas, apoyo y escenarios. |
+| Catálogos compatibles | /catalogos.html | Se conserva el editor original de catálogos. |
 
-Respuesta HTTP 200:
+## Órdenes, tarea diaria y jornada única
 
-```json
-{"status":"ok"}
-```
+- **Orden diaria**: cantidad solicitada de un estilo en una jornada.
+- **Tarea diaria de la línea**: suma de cantidades de las órdenes activas vinculadas
+  a esa línea, contando cada orden una vez. Ejemplo: 400 + 1000 = 1400 prendas.
+- La tarea diaria acumulada nunca se aplica a todas las operaciones. Cada orden
+  utiliza sus propias operaciones, cantidades, SAM y repeticiones.
+- Una orden puede pasar por distintos módulos y líneas. Cada operación tiene una línea
+  de ejecución activo por orden; varias personas pueden compartir sus unidades.
+- Las unidades requeridas son prendas de la orden × ejecuciones por prenda.
+  Las cantidades de todos los operarios deben cubrir ese total sin excederlo.
+- Una actividad natural no asigna automáticamente toda la orden. Las cantidades
+  vacías quedan pendientes. Si otros operarios cubren el total, los candidatos
+  sin asignación quedan con cero unidades únicamente en el resultado.
+- Todas las órdenes activas de una jornada participan en el cálculo individual.
+  Seleccionar algunas destaca el informe, conservando el contexto de las otras.
+  Para retirar trabajo se desactiva explícitamente su orden.
+- Para reducir una orden por debajo de sus cantidades ya distribuidas, reducir
+  primero esas asignaciones.
+- No hay un límite de negocio fijo de líneas, órdenes, operaciones o personas;
+  se conservan los límites técnicos de los tipos SQL y de cada solicitud HTTP.
 
-Express está preparado para recibir cuerpos de solicitud en formato JSON.
+Cada orden ofrece **Eliminar** junto a Editar. La confirmación muestra su número,
+estilo y cantidad. Si no tiene análisis guardados, elimina solo esa orden, sus
+líneas, rutas, asignaciones y distribuciones de minutos considerados. Conserva
+la jornada, disponibilidad individual, autorizaciones de apoyo y catálogos.
+La lista, su conteo y el formulario se actualizan después del borrado; al borrar
+la última orden se deshabilita el análisis y sigue disponible crear otra.
 
-## Estructura
+Si la orden participa en un análisis base o escenario guardado, responde 409 y
+conserva sus datos. Para retirarla de la carga activa, abrir Editar, desmarcar
+Activa y guardar. Los informes históricos mantienen sus capturas originales.
+La operación usa el bloqueo de la jornada y una transacción; cualquier error
+revierte también el borrado de sus dependencias.
+
+Un operario puede participar en varias líneas mediante OperarioLinea. Sus asignaciones
+diarias se derivan de sus operaciones; no requiere otra disponibilidad al trabajar
+en otras líneas. El antiguo ModuloId de Operacion se conserva como referencia,
+mientras que el análisis conjunto usa AreaId y la ruta explícita de cada orden.
+
+## Fórmulas del backend
+
+Sean Q las unidades asignadas, S el SAM original, E la eficiencia porcentual medida
+y D la disponibilidad individual única de la jornada.
+
+| N.º | Indicador | Fórmula |
+| --- | --- | --- |
+| 1 | Tarea estándar al 100 % | D / S |
+| 2 | Minutos estándar requeridos | Q × S |
+| 3 | Porcentaje estándar requerido | (minutos estándar / D) × 100 |
+| 4 | SAM ajustado | S / (E / 100) |
+| 5 | Minutos ajustados requeridos | Q × SAM ajustado |
+| 6 | Porcentaje ajustado requerido | (minutos ajustados / D) × 100 |
+| 7 | Carga acumulada por trabajador | suma de porcentajes ajustados de todas sus órdenes y líneas |
+| 8 | Minutos restantes | D − suma de minutos ajustados; pueden ser negativos |
+| 9 | Capacidad disponible | máximo(0, 100 − carga acumulada) |
+| 10 | Sobrecarga | máximo(0, carga acumulada − 100) |
+| 11 | Deficiencia respecto al estándar | máximo(0, 100 − E) |
+| 12 | Tiempo adicional por eficiencia | minutos ajustados − minutos estándar |
+
+El tiempo adicional puede ser negativo cuando E supera 100 %. Deficiencia, carga,
+capacidad disponible, cumplimiento y eficiencia global son indicadores separados.
+Una eficiencia inferior al 100 % puede coexistir con capacidad disponible.
+
+src/services/daily-engine.js ejecuta las fórmulas. Las fracciones BigInt mantienen
+operaciones y comparaciones exactas. La API conserva numerador/denominador en
+metrics.exact y una representación decimal de hasta 40 posiciones. La interfaz
+redondea solo para presentar cifras; Number se usa en la gráfica únicamente para
+posiciones SVG. El SAM y las habilidades no se modifican al analizar.
+
+Con D=0 no se divide entre cero. Una eficiencia cero con unidades asignadas indica
+capacidad cero conocida. Cuando falta eficiencia, SAM, ruta, distribución o
+disponibilidad no se inventa un 100 % ni un saldo libre confirmado.
+
+Los estados distinguen capacidad disponible, jornada completamente requerida,
+sobrecarga, ausencia, falta de disponibilidad, operación sin cobertura, distribución
+pendiente y datos incompletos. La deficiencia individual aparece por separado.
+
+## Producción estimada y cumplimiento
+
+Si son completos y válidos los minutos operativos de todas las actividades positivas
+de una persona, el cálculo utiliza esos minutos:
+
+unidades estimadas = mínimo(unidades asignadas, minutos operativos / SAM ajustado).
+
+Cuando faltan esos tiempos, se utiliza un **prorrateo teórico de la carga natural**:
+todas sus cantidades se multiplican por el mismo factor
+mínimo(1, disponibilidad / carga ajustada total). Este modelo conserva las
+proporciones y limita conjuntamente todas sus órdenes a la jornada única.
+Si falta información necesaria, la estimación correspondiente no es calculable.
+
+Por operación se suman las unidades estimadas de los operarios y se dividen por
+las ejecuciones por prenda. La producción de una orden es el mínimo de todas sus
+operaciones obligatorias. La producción de una línea usa sus operaciones de esa
+orden; su cumplimiento es producción estimada / tarea diaria × 100.
+
+La producción final de planta suma cada orden **una sola vez**, tomando su operación
+limitante. Las etapas consecutivas de delantero, trasero y ensamble no crean prendas
+adicionales que se puedan sumar entre sí. También se muestran prendas completas
+por orden.
+
+Es una estimación de capacidad diaria, sin secuenciación, transferencias ni tiempos
+de arranque. No es un horario de terminación garantizado ni una medición de prendas
+ya producidas. Los tiempos teóricos no se usan como minutos trabajados para la
+eficiencia global y no modifican asignaciones.
+
+## EFICIENCIA GLOBAL ESTIMADA
+
+La fórmula es provisional y **está pendiente de validación por ingeniería**.
+Se conserva en el servicio independiente src/services/global-efficiency.service.js:
 
 ```text
-src/
-  app.js
-  server.js
-  config/
-  routes/
-    health.routes.js
-  controllers/
-    health.controller.js
-  services/
-  repositories/
-  middlewares/
-  validators/
-  utils/
+EFICIENCIA_GLOBAL_ESTIMADA =
+  SUMA(MINUTOS_ASIGNADOS × EFICIENCIA_ACTUAL_DECIMAL)
+  / TOTAL_MINUTOS_MANO_DE_OBRA_CONSIDERADOS × 100
 ```
 
-Dependencias: `express`, `dotenv` y `nodemon` para desarrollo.
+- MinutosAsignados es un tiempo operativo registrado explícitamente por asignación.
+  No se toma de la carga requerida, del prorrateo teórico ni de una jornada supuesta.
+- DistribucionManoObra registra una sola cantidad de minutos considerados por
+  persona/orden/línea. El denominador suma esas distribuciones una vez.
+- Los minutos de varias operaciones se acumulan dentro de esa distribución.
+  La disponibilidad de una persona no se duplica entre líneas.
+- Las sumas de minutos considerados y de minutos operativos de cada persona deben
+  caber en su disponibilidad única. Por persona/orden/línea, los minutos operativos
+  no deben exceder los considerados.
+- Se utilizan las eficiencias individuales medidas; no se supone un 100 % faltante.
+- Sin distribución válida, tiempos completos o eficiencia medida, o si se exceden
+  o duplican minutos, el resultado es **No calculable**, con motivos concretos.
+- No se sustituye el indicador por el promedio de cargas, capacidad o cumplimiento.
+
+Las otras fórmulas se pueden analizar aunque esta eficiencia no sea calculable.
+
+## Apoyo y escenarios independientes
+
+src/services/support.service.js recomienda apoyo si existen habilidad activa,
+eficiencia medida positiva, SAM válido, saldo confirmado y autorización explícita
+para la persona, jornada y línea de destino. Las asignaciones naturales indican
+sus líneas actuales; la línea habitual es una referencia para personas sin carga
+natural asignada.
+
+Para una operación: capacidad adicional = minutos restantes / SAM ajustado.
+Para varias operaciones de una orden, se suman sus tiempos ajustados por prenda
+incluyendo repeticiones. Las alternativas son mutuamente excluyentes: utilizan
+el mismo saldo y no se suman ni modifican las asignaciones reales.
+
+Un escenario de ausencias guarda su entrada y resultado separados del análisis
+base. No modifica la disponibilidad real. Se calcula con los datos actuales de
+la jornada, conservando los informes históricos.
+
+## Migraciones y persistencia SQL Server
+
+npm run db:migrate aplica, en orden:
+
+1. scripts/sql/001-production-analysis.sql: catálogos y análisis original por estilo.
+   Sus tablas, registros y consultas históricas se conservan.
+2. scripts/sql/002-daily-orders.sql: modelo conjunto de jornada, órdenes, rutas,
+   asignaciones, disponibilidad, minutos considerados, autorizaciones y resultados.
+3. scripts/sql/003-admin-interface.sql: AreaId opcional en Operario y su llave foránea,
+   más ImportacionDatos para auditar importaciones confirmadas. Solo deriva el módulo
+   desde la línea cuando el módulo del operario está vacío.
+4. scripts/sql/004-two-production-modules.sql: configura Línea 1 y Línea 2 para
+   toda la planta. Retira únicamente las seis líneas de la semilla anterior sin
+   referencias; cualquier fila con uso histórico se conserva desactivada.
+5. scripts/sql/005-production-terminology.sql: cambia los nombres Módulo 1 y
+   Módulo 2 a Línea 1 y Línea 2, conservando sus IDs y relaciones. Los informes
+   históricos presentan la terminología actual sin modificar las capturas guardadas.
+6. scripts/sql/006-worker-lines.sql: crea OperarioLinea, con una fila por pareja
+   operario/línea y estado Activa. Copia las referencias únicas anteriores al crear
+   la tabla; repetir la migración conserva las asignaciones retiradas por el usuario.
+7. scripts/sql/007-line-operation-workers.sql: crea OperacionLineaOperario, con una
+   fila por línea, operación y operario. Sus llaves foráneas requieren la participación
+   y habilidad existentes. No genera responsables automáticamente.
+
+La segunda migración agrega AreaProduccion y AreaId en Modulo/Operacion;
+JornadaProduccion y DisponibilidadIndividual; OrdenDiaria y OrdenDiariaModulo;
+RutaOperacionDiaria y AsignacionDiaria; DistribucionManoObra y AutorizacionApoyo;
+AnalisisJornada, AnalisisJornadaOrden y resultados por persona, operación y línea.
+
+Las llaves y restricciones mantienen cantidades, relaciones, JSON y rutas activas
+únicas. La tarea diaria se obtiene de órdenes vinculadas y no se guarda como otro
+total redundante. La configuración tiene tres módulos y dos líneas generales.
+No se reconstruyen tablas ni se elimina información real de producción.
+
+Las modificaciones de una jornada usan transacciones serializables y un bloqueo
+de aplicación por jornada. Las rutas y asignaciones reemplazadas se desactivan,
+conservando las filas anteriores. Un error revierte toda la escritura. La
+administración de múltiples relaciones e importaciones tiene un bloqueo específico.
+
+Las consultas son parametrizadas. Los decimales viajan como texto y se convierten
+en SQL Server; los identificadores bigint se transportan como texto. Los resultados
+y sus fracciones se guardan como JSON validado sin reducir su precisión a una escala
+decimal de resumen. El pool es reutilizable y los errores HTTP no exponen credenciales.
+
+Cada análisis conserva entrada, versión, huella SHA-256, resultados y detalle por
+orden/operación/persona/línea. Repetir la misma entrada reutiliza el resultado.
+Cambiar una eficiencia, cantidad o disponibilidad genera un nuevo análisis.
+Editar los catálogos no altera las capturas anteriores.
+
+## API de producción y catálogos
+
+| Método y ruta | Función |
+| --- | --- |
+| GET /api/health | Salud HTTP; conserva {"status":"ok"}. |
+| GET /api/health/database | Comprobación de SQL Server. |
+| GET /api/styles y /api/styles/:id | Estilos, operaciones y candidatos naturales. |
+| GET /api/catalogs/meta y /api/catalogs/:nombre | Metadatos y catálogos permitidos. |
+| POST/PUT /api/catalogs/:nombre | Registro/edición mediante JSON y claves permitidas. |
+| GET/POST /api/days | Consultar/crear jornadas. |
+| GET/PUT /api/days/:id | Consultar/editar jornada. |
+| PUT /api/days/:id/availability | Disponibilidad única por persona. |
+| PUT /api/days/:id/labor-minutes | Distribución de minutos considerados. |
+| PUT /api/days/:id/support-authorizations | Autorización explícita de apoyo. |
+| POST /api/daily-orders | Crear orden con dayId, styleId, quantity y moduleIds. |
+| GET/PUT /api/daily-orders/:id | Detalle/edición de orden. |
+| DELETE /api/daily-orders/:id | Eliminar orden y distribución sin análisis; conserva historia y responde 409 si tiene referencias. |
+| PUT /api/daily-orders/:id/allocations | Operaciones, cantidades y minutos registrados. |
+| POST /api/daily-analyses | Calcular conjuntamente todas las órdenes activas. |
+| GET /api/daily-analyses/:id | Informe histórico inmutable. |
+| GET /api/days/:id/analyses | Últimos 20 análisis base o escenarios de la jornada. |
+| GET /api/styles/:id/analyses y /api/analyses/:id | Historial anterior por estilo. |
+
+La solicitud de análisis contiene dayId y orderIds. orderIds destaca órdenes, pero
+no libera cargas de otras órdenes activas. Se admiten opcionalmente
+scenario: {name, absentWorkerIds} y
+support: {workerId, moduleId, orderId, styleOperationIds}.
+
+styleOperationIds distingue pasos concretos del estilo. operationIds también se
+admite cuando no es ambiguo; ambas listas son excluyentes.
+
+El antiguo POST /api/analyses responde 409 indicando usar jornadas. Se conserva la
+lectura histórica y el motor anterior para compatibilidad. Las escrituras requieren
+JSON y el origen local permitido. Valores inválidos responden 422; registros
+inexistentes, 404; duplicados, 409; errores de SQL, 503 controlado.
+Los catálogos se desactivan; las habilidades tienen un retiro seguro específico.
+Los operarios sin registros de jornada o producción también pueden eliminarse
+desde su lista o perfil, con confirmación.
+No se ha añadido autenticación multiusuario.
+
+## Administración y relaciones compartidas
+
+Se revisó el historial local disponible (5767baa y c75dfcc). Solo contiene el
+entorno inicial y el vaciado anterior, sin una interfaz administrativa recuperable.
+La ampliación mejora la interfaz actual y conserva las funciones compatibles,
+sin revertir el checkout ni sustituir la arquitectura.
+
+Todas las pantallas utilizan la misma navegación lateral contraíble, encabezado,
+estados, formularios modales, confirmaciones, tablas paginadas y diseño responsivo.
+Los componentes se comparten en public/js/ui.js y public/css/admin.css.
+La paginación es de presentación; no limita la cantidad de relaciones SQL.
+
+Operación, trabajador, estilo, módulo y línea se relacionan por sus IDs y llaves
+foráneas. El nombre/SAM de una operación se obtiene del catálogo; la eficiencia y
+el indicador natural se obtienen de HabilidadOperario. Las habilidades adicionales
+se distinguen de las actividades naturales y comienzan sin marca natural.
+
+Después de guardar se vuelven a consultar los catálogos. Los selectores se actualizan
+al volver a la pestaña o cuando otra pestaña del mismo origen guarda datos.
+Los clics y el foco no recargan la pantalla. Las selecciones y cambios pendientes
+de la ruta se conservan durante las actualizaciones del catálogo.
+La ruta de un estilo conserva una sola relación por operación y representa las
+repeticiones mediante EjecucionesPorPrenda. Su SAM acumulado se calcula en backend
+con fracciones, incluyendo esas repeticiones. Reordenar usa secuencias temporales
+dentro de una transacción para evitar colisiones con las restricciones únicas.
+
+Para añadir operaciones se puede abrir /estilo-operaciones.html sin un ID y
+seleccionar el estilo en la parte superior. Después se marcan las operaciones,
+se pulsa Añadir seleccionadas y se guarda la ruta. Cambiar de estilo con cambios
+pendientes requiere confirmar el descarte; cancelar conserva la ruta editada.
+Cuando existe un único estilo activo, queda seleccionado automáticamente y sus
+casillas están habilitadas. La búsqueda ignora espacios repetidos, saltos y espacios
+no separables del Excel. Al añadir se indica que falta pulsar Guardar ruta del estilo.
+La ruta se presenta por Secuencia. Al regresar a una pestaña sin ediciones pendientes
+se recargan las relaciones guardadas externamente; las selecciones y ediciones
+pendientes conservan su estado.
+
+Desde Operaciones, cada fila activa también ofrece Añadir a estilo. Su formulario
+permite elegir un estilo registrado, secuencia y ejecuciones por prenda. Guarda
+solo esa relación y conserva los otros pasos. Si ya existe activa, dirige a su
+ruta sin duplicarla; una relación desactivada puede reactivarse con el mismo ID.
+Cuando no hay estilos registrados, la interfaz indica dónde registrarlos y mantiene
+deshabilitado el guardado hasta elegir uno.
+
+El retiro de una habilidad nunca elimina la operación:
+
+- Si existen asignaciones o resultados históricos del trabajador, se desactiva.
+- Si no tiene ese uso ni referencias, se permite eliminar solo la relación.
+- Las operaciones y demás catálogos se conservan mediante desactivación.
+
+**Eliminar operario** está disponible en la lista de operarios y en su perfil.
+La confirmación identifica a la persona y su número de empleado. El borrado elimina
+su perfil, habilidades y vínculos de líneas en una transacción, conservando las operaciones.
+Si existen disponibilidades, asignaciones, distribuciones de mano de obra,
+autorizaciones o resultados, responde 409 con un mensaje para desactivar el perfil.
+Ese rechazo conserva todos los registros. Los bloqueos de SQL y la transacción
+protegen frente a referencias nuevas durante el borrado; cualquier fallo revierte
+los cambios. Un ID inexistente responde 404.
+
+En **Módulos y líneas**, cada módulo ofrece **Asignar operaciones**, con búsqueda,
+selección múltiple y paginación. Guardar cambia únicamente la clasificación AreaId.
+Desmarcar una operación del módulo la deja pendiente; marcar una que pertenece a
+otro módulo la mueve al seleccionado. Los SAM, rutas de estilos y habilidades
+se conservan.
+
+Cada línea ofrece **Asignar operarios**. En la lista de operarios y en cada perfil
+también está **Asignar líneas**, para marcar Línea 1, Línea 2 o ambas. Retirar una
+participación conserva las demás. El perfil mantiene una sola identidad y las
+mismas habilidades y eficiencias. Los módulos mostrados en el perfil se obtienen
+de las actividades naturales y de la clasificación de sus operaciones.
+
+Los controles de personal utilizan la relación múltiple. El campo anterior
+Operario.ModuloId se mantiene como referencia de compatibilidad cuando existe una
+sola línea y queda vacío cuando hay cero o varias. Las escrituras validan la revisión
+leída al abrir la ventana y rechazan con 409 cambios concurrentes. Toda la selección
+se guarda en una transacción.
+
+La pertenencia a una línea configura la participación del operario. Las cantidades,
+minutos operativos y autorizaciones de apoyo siguen registrándose por jornada y
+orden, conservando una sola DisponibilidadIndividual y las fórmulas existentes.
+
+En cada línea, **Operaciones y responsables** abre directamente el estilo activo;
+no presenta todo el catálogo como si perteneciera a ese estilo. Se puede cambiar
+de estilo y definir responsables por operación. Sin responsables aparece
+**Operario por definir**. Participar en ambas líneas no copia sus operaciones.
+La selección admite habilidades medidas adicionales sin convertirlas en naturales.
+Retirar una participación desactiva únicamente los responsables de esa línea;
+el retiro seguro de habilidades y operarios también limpia esta configuración.
+
+## Gráficas de carga por operario y estilo
+
+En **Inicio → Órdenes**, abrir la línea de una orden y pulsar el nombre del
+operario o la pestaña **Gráficas por operario**. El estilo y la línea se obtienen
+de esa orden. La vista cruza las operaciones del estilo con las actividades naturales y los
+responsables habituales de la línea de cada orden. Las habilidades adicionales
+solo participan cuando se seleccionan explícitamente para esa operación. Presenta SAM, eficiencia individual, unidades, porcentajes estándar
+y ajustado, minutos requeridos, carga acumulada, minutos restantes y una gráfica
+circular con las contribuciones de las líneas y la capacidad disponible.
+
+La proyección usa el motor conjunto existente, con estas reglas:
+
+- Una operación con un solo responsable natural habitual utiliza la cantidad de
+  su orden por las ejecuciones de esa operación. Es una propuesta de carga que no
+  crea asignaciones ni minutos trabajados en SQL.
+- Varios responsables requieren repartir sus unidades. No se asigna la orden
+  completa a cada persona; la gráfica identifica la carga conocida como parcial.
+- Las rutas y cantidades capturadas en la orden prevalecen sobre las propuestas.
+  Si una orden admite varias líneas y no hay una línea inequívoca por operación,
+  queda pendiente definir su ejecución.
+- Cada persona conserva una sola disponibilidad para todas las líneas y órdenes.
+  Se utiliza su disponibilidad individual; si falta, se identifica el tiempo de
+  referencia de la jornada como base de la proyección. Las ausencias siguen en cero.
+  La disponibilidad y las ausencias se configuran desde la jornada.
+- Filtrar un estilo muestra sus actividades en la tabla y conserva las otras cargas
+  activas de la persona en el total. No libera artificialmente su disponibilidad.
+- Una clasificación de módulo todavía pendiente no impide estimar el tiempo de
+  una actividad cuyo SAM, persona y línea general ya son conocidos. Esto no completa
+  ni modifica la clasificación requerida por el análisis de producción registrado.
+
+Las operaciones pendientes muestran sus opciones de asignación y unidades en
+el mismo detalle de la orden. La proyección conserva el historial, las cantidades originales,
+los SAM, las eficiencias y la fórmula de eficiencia global estimada.
+
+Al elegir un estilo en Órdenes diarias se consulta su ruta existente y se presentan
+su resumen y líneas de los módulos correspondientes. No se vuelven a capturar sus
+operaciones. La fecha y los minutos de referencia se editan en la jornada compartida;
+la disponibilidad efectiva sigue siendo individual y única.
+
+Los informes históricos de líneas, cuellos y recomendaciones presentan capturas guardadas con
+fecha e ID. Calcular con datos actuales crea/reutiliza el análisis conjunto del
+motor existente. Los cambios de catálogo no reescriben capturas anteriores.
+
+## Importación CSV controlada
+
+1. Abrir Integración de datos y seleccionar el tipo de archivo.
+2. Seleccionar un CSV de hasta 2 MB y su codificación (UTF-8 o Windows-1252).
+3. Leer sus columnas. El sistema detecta coma, punto y coma o tabulador como
+   delimitador y admite BOM, celdas entre comillas, comillas escapadas y saltos internos.
+4. Relacionar columnas con campos. Las columnas no mapeadas se ignoran.
+5. Indicar separador decimal y unidad de eficiencia: porcentaje (42 / 42 %) o
+   fracción decimal (0.42 equivale a 42 %). No se infiere una eficiencia faltante.
+6. Para estilos, autorizar expresamente el uso del orden de filas como secuencia
+   o del valor 1 como ejecuciones por prenda, si faltan esas columnas.
+7. Validar y revisar nuevos registros, existentes, cambios, duplicados y errores.
+8. Corregir todos los errores. Cada actualización existente comienza sin autorizar.
+9. Marcar únicamente las actualizaciones deseadas, confirmar la revisión y aceptar
+   la ventana de confirmación. La escritura se realiza en una transacción.
+
+| Tipo | Información y referencias |
+| --- | --- |
+| Operaciones | Código y nombre reales, SAM obligatorio; módulo y estado opcionales. No genera códigos faltantes. |
+| Personal y habilidades | Operario existente o número/nombres/apellidos de uno nuevo; una operación por fila con eficiencia medida para habilidades nuevas. |
+| Actividades naturales | Operario y operación existentes; reutiliza una eficiencia medida o exige proporcionarla. |
+| Operaciones, módulos y líneas | Operación y módulo/línea existentes; actualiza módulo y referencia de catálogo, sin crear rutas de órdenes. |
+| Estilos y operaciones | Estilo existente o código/nombre para crearlo; operación existente, secuencia y ejecuciones por prenda. |
+| Responsables por operación y línea | Operario, línea y habilidad existentes; participación y responsable activos o inactivos; eficiencia opcional sujeta a revisión. |
+
+Las referencias del CSV pueden ser ID, código o un nombre inequívoco; se resuelven
+a IDs antes de persistir relaciones. Para resolver coincidencias ambiguas se admiten
+prefijos ID:, CODIGO: y NOMBRE:. No se utiliza coincidencia aproximada para adivinar
+una operación. Los nombres que no existan se informan para revisión.
+
+Las filas idénticas de la misma clave se consideran una sola vez. Claves duplicadas
+con datos contradictorios, referencias inválidas, secuencias repetidas, SAM inválido
+o una eficiencia necesaria faltante impiden importar. Una habilidad puede aparecer
+en varias filas de personal, manteniendo un solo trabajador.
+
+Un archivo con varias columnas de habilidades se puede mapear por pares de
+operación/eficiencia en validaciones separadas, o normalizar a una relación por fila.
+No se interpretan instrucciones presentes en celdas; solo datos de campos mapeados.
+
+La vista previa no escribe. El backend firma la validación y verifica otra vez el
+estado de los catálogos al confirmar. Si cambiaron, exige validar de nuevo. La firma
+de vista previa deja de ser válida al reiniciar el servidor. ImportacionDatos guarda
+huella, tipo, fecha y conteos de la operación confirmada; repetir una confirmación
+ya registrada reutiliza el resultado sin duplicar escrituras.
+
+## Endpoints administrativos nuevos
+
+| Método y ruta | Función |
+| --- | --- |
+| GET /api/admin/data | Catálogos compartidos desde SQL Server. |
+| GET /api/admin/overview | Indicadores administrativos reales. |
+| POST /api/admin/worker-loads/preview | Calcula el borrador y las opciones con carga global sin escribir datos. |
+| POST /api/admin/worker-loads/save | Exige confirmación y revisión vigente; guarda asignaciones manuales y análisis en una transacción. |
+| GET /api/admin/operations?minutes=VALOR | Operaciones y tarea estándar de referencia calculada en backend. |
+| GET /api/admin/workers/:id | Perfil y habilidades con datos del catálogo. |
+| DELETE /api/admin/workers/:id | Eliminar perfil y habilidades sin uso; rechaza registros de jornada o producción con 409. |
+| PUT /api/admin/workers/:id/skills | Añadir/editar múltiples habilidades en una transacción. |
+| DELETE /api/admin/workers/:id/skills/:operationId | Retirar relación sin uso o desactivarla conservando historia. |
+| GET /api/admin/styles/:id/operations | Ruta, repeticiones y SAM acumulado. |
+| PUT /api/admin/styles/:id/operations | Guardar relaciones y reordenar sin duplicar operaciones. |
+| GET /api/admin/modules/:id?dayId=ID | Línea, trabajadores, operaciones, estilos y órdenes vinculadas. |
+| GET/PUT /api/admin/areas/:id/operations | Consultar/asignar operaciones de un módulo; PUT recibe operationIds y revision. |
+| GET/PUT /api/admin/modules/:id/workers | Consultar/asignar operarios de una línea; PUT recibe workerIds y revision. |
+| GET/PUT /api/admin/workers/:id/lines | Consultar/asignar las líneas de un operario; PUT recibe lineIds y revision. |
+| GET /api/admin/analyses?dayId=ID | Historial de análisis base y extraordinarios. |
+| GET /api/imports/meta | Tipos de importación y campos admitidos. |
+| POST /api/imports/inspect | Leer encabezados y proponer mapeo, sin escrituras. |
+| POST /api/imports/preview | Validar y generar vista previa firmada. |
+| POST /api/imports/commit | Aplicar solo inserciones y actualizaciones autorizadas. |
+
+El CRUD individual reutiliza POST/PUT /api/catalogs/:nombre. Las escrituras múltiples
+y las importaciones son transaccionales y parametrizadas. No se sustituyen los
+servicios daily-engine, global-efficiency ni support.
+
+## Pruebas y validación
+
+```sh
+npm test
+```
+
+Resultado de esta entrega: **159 pruebas automatizadas aprobadas, sin fallos**.
+Se conservan las pruebas del motor y se amplían las administrativas, de importación
+y de flujos completos entre la interfaz, API y repositorios en memoria.
+El borrado de operarios verifica confirmación/cancelación, selección de una sola
+persona, conservación del catálogo e historial, validación del ID, origen permitido
+y reversión de la transacción ante errores.
+El borrado de órdenes cubre cancelación, actualización de conteos y formulario,
+la última orden, IDs bigint, protección del historial, parámetros, dependencias
+y reversión completa ante conflictos o fallos de SQL.
+La estructura verifica clasificación de operaciones, selección entre páginas y
+búsquedas, participación de una persona en ambas líneas, retiro de una sola
+participación, actualización de lista/perfil y rechazo de cambios concurrentes.
+El flujo unificado verifica creación de 500 prendas para Línea 1, selección de
+habilidades adicionales, gráfica dentro de la orden, ausencia de guardado automático
+y confirmación explícita. El caso 60 % ocupado + 30 % asignado = 10 % libre se
+comprueba con dos órdenes y una sola jornada. También verifica responsables
+independientes por operación y línea, importación
+atómica de MM1/MM2, eficiencias actualizadas solo con autorización, exclusión de
+operaciones ajenas al estilo y gráficas por operario sin escrituras operativas.
+
+Se verifican las doce fórmulas, acumulación entre órdenes/estilos/líneas, tres o
+más actividades, repeticiones, cantidades compartidas, ausencia, eficiencia
+faltante/cero/superior a 100, SAM inválido, sobrecarga, recálculo y precisión exacta.
+También se prueban eficiencia global, minutos duplicados, autorizaciones, apoyo,
+snapshots, rollback, parámetros, pool, certificados y los escenarios independientes.
+
+Caso obligatorio: **ambas órdenes contienen ambas operaciones**. Con órdenes de
+1000 y 200 prendas, 680 minutos, SAM 0.2508 al 92 % y SAM 0.238 al 100 %:
+
+| Indicador | Resultado aproximado |
+| --- | ---: |
+| Tarea diaria acumulada | 1200 prendas |
+| Carga estándar | 86.2588 % |
+| Minutos ajustados | 612.7304 |
+| Carga acumulada | 90.1074 % |
+| Minutos restantes | 67.2696 |
+| Capacidad disponible | 9.8926 % |
+| Sobrecarga | 0 % |
+
+Si cada estilo solo contiene una operación distinta, el cálculo usa únicamente
+esa operación para su orden; ese caso tiene su propia prueba.
+
+Se verificaron SQL Server, las páginas y endpoints administrativos, así como la
+migración y estructura: **29 tablas y 52 llaves foráneas**.
+Se compilaron otras **29 consultas** mediante metadatos SQL, sin ejecutar sus
+escrituras, y se comprobó el bloqueo administrativo real.
+La escritura real de un operario en ambas líneas se comprobó dentro de una
+transacción revertida obligatoriamente, preservando las asignaciones reales.
+
+La revisión visual utiliza Chrome headless con un perfil temporal, en escritorio
+y móvil de 390 píxeles, sin usar la pantalla ni el perfil del usuario. Las pruebas
+de interfaz verifican registro de operaciones compartidas, selección múltiple,
+habilidades individuales, ruta de estilos, paginación, confirmaciones CSV,
+dashboard y creación de casos extraordinarios.
+
+La ampliación administrativa original conservó los servicios de cálculo y .env.
+La versión daily-load-2 mantiene las fórmulas y separa la clasificación de módulo
+de la línea ejecutora. Las pruebas
+automatizadas usan datos sintéticos únicamente en memoria. La carga posterior
+del catálogo real de operaciones se detalla a continuación.
+
+## Corrección de selección y líneas de producción
+
+La paginación procesa únicamente botones de página. El estado de la tabla también
+usa data-grid-page, por lo que buscar cualquier ancestro con ese atributo confundía
+el clic en una casilla con un cambio de página. Se corrigió el selector de eventos
+y se verificó con clics físicos simulados en Chrome headless, además de pruebas DOM.
+Las casillas, selectores y campos de repeticiones conservan su estado.
+
+Línea 1 y Línea 2 pueden ejecutar operaciones de distintos módulos. El módulo se
+obtiene de la operación; no se deduce de la línea ni se inventa cuando falta.
+Las líneas con una restricción de módulo anterior siguen validándola por compatibilidad.
+Las órdenes, asignaciones, perfiles y vistas admiten las líneas generales.
+Se comprobó una sola disponibilidad de 680 minutos y la carga de 90.1074 % del caso
+obligatorio al trabajar con módulos distintos en una o dos líneas.
+
+La migración se repitió sin recrear las seis líneas anteriores. Se conservaron
+133 operaciones, el estilo registrado y el historial de importación.
+
+## Catálogo de operaciones importado
+
+Se incorporó Operaciones.xlsx, hoja Sheet1, rango A2:D134, mediante el flujo
+transaccional de importación existente. Se conservaron los códigos, nombres,
+descripciones proporcionadas y valores de SAM; el Excel original no se modificó.
+
+- Importación auditada: ID 1, tipo operaciones.
+- Operaciones nuevas: 133; actualizaciones de registros existentes: 0.
+- Códigos y nombres únicos: 133; ninguna diferencia en la comparación de los SAM.
+- Descripciones proporcionadas: 2; las 131 vacías permanecen sin inventar contenido.
+- El archivo no contiene módulos o líneas: sus relaciones quedan pendientes.
+
+Durante esta carga se corrigió la lectura de catálogos de admin.service.js para
+mantener un orden determinista de claves. La huella de validación ya no depende
+del orden de finalización de consultas SQL paralelas. Una prueba reproduce esa
+variación y verifica que coincida con la lectura dentro de una transacción.
+Se mantiene el rechazo cuando los datos realmente cambian después de validar.
+
+## Operaciones del estilo CABALLERO
+
+Se relacionaron las 68 operaciones de Libro1.xlsx, Hoja1, A2:A69, con el estilo
+MBYAR4D4T50---OWHI CABALLERO indicado en A1. La importación auditada ID 2 creó
+68 relaciones EstiloOperacion, con secuencias 1 a 68 y una ejecución por prenda.
+El «(2)» del nombre se trató como el texto accidental que el usuario había aclarado,
+sin multiplicar las ejecuciones. No hubo operaciones repetidas en el archivo.
+
+Se reutilizaron los registros y SAM del catálogo: 64 nombres coincidieron al
+normalizar espacios y cuatro se relacionaron explícitamente por su escritura
+y por el contexto CABALLERO:
+
+| Nombre del archivo | Registro del catálogo |
+| --- | --- |
+| MARCAR VISTAS | DM-008 · MARCAR VISTA |
+| PRESILLAR SECRETA | CB-007 · PRESILLAR SECRETA CABALLERO |
+| PEGAR VISTA A MANTA (2) | DM-010 · PEGAR VISTA EN MANTA |
+| CORTAR EN DOBLADILLO DE BOLSA TRASERA | DM-017 · CORTAR DOBLADILLO DE BOLSA TRASERA |
+
+Se comprobaron por ID la secuencia completa y cada relación. El SAM estándar
+acumulado es 28.4648 minutos por prenda. El catálogo conserva sus 133 operaciones
+y sus SAM; el archivo de origen permanece intacto.
+
+## Personal, habilidades y actividades naturales importadas
+
+Se importó la hoja PERSONAL HABILIDADES de Machote_Original_Con_Ejemplos
+actualizado.xlsx, A3:I291. La carga auditada ID 3 creó 76 perfiles y 281 habilidades,
+sin modificar perfiles existentes ni los demás catálogos.
+
+- Personal: 74 activos y 2 desactivados, respetando H259 y H261.
+- Habilidades: 127 naturales y 154 adicionales; 2 habilidades quedan inactivas
+  junto con los perfiles desactivados.
+- Las actividades naturales se identificaron por el relleno amarillo de la celda
+  que contiene la operación, incluida la información al margen en G. El amarillo
+  de una nota no se aplica a otra operación de la misma fila.
+- Los números de empleado se conservaron como texto, con ceros iniciales y los
+  identificadores provisionales proporcionados en el archivo.
+- Se respetaron los encabezados: C es apellido materno y D es apellido paterno.
+  El apellido materno vacío permanece vacío.
+- Las eficiencias con formato porcentual real se convirtieron de decimal a
+  porcentaje. F64, F65 y F70 ya contienen 95, 90 y 100 con un símbolo % literal;
+  se conservaron esos valores. Para F124 se aplicó el 42 % confirmado por el usuario.
+- Se incluyeron cuatro habilidades adicionales de las anotaciones G134, G143,
+  G208 y G268, con sus eficiencias y marcas naturales.
+
+Las 292 relaciones candidatas (284 filas principales y 8 anotaciones) se
+reconciliaron con 281 relaciones guardadas y 11 correspondencias pendientes,
+según la indicación expresa del usuario. De las pendientes, 5 están marcadas
+como naturales. Sus ubicaciones son E83:E84, E92:E94, E256, E282, G150,
+G155:G156 y G166. Revisar entrepierna se conserva pendiente y separada de
+Revisar engargolado de entrepierna.
+
+Se verificaron por número de empleado y por ID de operación todas las eficiencias,
+estados y marcas naturales guardadas. Los números de empleado y las parejas
+operario/operación son únicos. El archivo original conserva su contenido y formato.
+
+## Clasificación de operaciones por módulo
+
+Se aplicó la columna G de la hoja OPERACIONES del mismo archivo. La importación
+auditada ID 4 actualizó únicamente AreaId de 90 operaciones existentes:
+
+| Módulo | Operaciones |
+| --- | ---: |
+| Preparación delantero | 30 |
+| Preparación trasero | 35 |
+| Ensamble | 25 |
+
+Por la corrección expresa del usuario, las 18 operaciones rotuladas PANEL DELANTERO
+pertenecen a Preparación trasero, junto con las otras 17 indicadas para ese módulo.
+Las 38 PREPARACIONES EXTERNAS permanecen sin módulo. También se dejaron pendientes,
+con autorización del usuario, las cinco operaciones sin clasificación en el archivo:
+pegado de bolsa en desembragable, pegar vista en cover, planchar bolsa secreta,
+control de entregas y moldes y control de agujas.
+
+Las dos filas repetidas sin código ni módulo se resolvieron contra sus operaciones
+existentes y conservaron la clasificación proporcionada en las filas completas.
+Se conservaron los 133 registros del catálogo, sus SAM, 76 trabajadores,
+281 habilidades y 68 relaciones del estilo. El archivo fuente permanece intacto.
+Ese archivo anterior no distribuía operarios entre líneas. La distribución posterior
+se cargó desde el archivo PARA YAEL descrito a continuación, usando los mismos perfiles.
+
+### Distribución habitual MM1 / MM2 — 7 de diciembre de 2026
+
+Fuente de solo lectura: Machote_Original_Con_Ejemplos actualizado PARA YAEL.xlsx,
+hoja PERSONAL HABILIDADES, A1:H294. La marca de la columna G corresponde a cada
+operación: MM1 es Línea 1, MM2 es Línea 2 y MM1 MM2 participa en ambas. Las celdas
+sin marca no se propagan desde otra operación. Se conservó el archivo original.
+
+- 141 asignaciones activas por operación: 77 en Línea 1 y 64 en Línea 2.
+- 55 personas en Línea 1 y 31 en Línea 2; 12 comparten ambas con un solo perfil.
+- Las cuatro relaciones de las dos personas desactivadas se conservaron inactivas.
+- La participación anterior de Angélica en Línea 2 se retiró para respetar las marcas
+  actuales del archivo, que solo le asignan operaciones en MM1.
+- Se actualizó al 100 % la eficiencia de la empleada 00014637 para DM-037,
+  PEGAR BOLSA DELANTERA, con autorización expresa del usuario. Las demás eficiencias
+  y las marcas naturales existentes no se modificaron durante esta carga.
+- REVISAR ENTRE PIERNA, Salvador Pizana Cruz, E258:G258, sigue pendiente: no se
+  equipara a REVISAR ENGARGOLADO DE ENTREPIERNA porque son actividades distintas.
+
+Importación auditada 5, tipo distribucion-lineas: 234 relaciones insertadas,
+dos actualizaciones autorizadas y una relación existente conservada. No generó
+perfiles, habilidades, órdenes, unidades diarias ni minutos de trabajo adicionales.
+Los campos CSV son OperarioId, ModuloId, OperacionId, ParticipaEnLinea, Activa y
+EficienciaActual. Un registro sin OperacionId puede retirar la participación.
+Las actualizaciones necesarias deben autorizarse; si falta una participación
+requerida, se revierte la importación completa.
+
+Verificación de las gráficas con las órdenes reales de 1000 y 400 prendas:
+71 operarios con actividades del estilo, 46 con carga completa calculable; las
+restantes gráficas señalan la distribución pendiente. Se revisó la selección de
+una persona y ambas líneas mediante DOM y solicitudes GET, sin usar la pantalla
+del usuario ni escribir asignaciones de prueba en la base.
+
+## Solución de problemas
+
+- **503 / SQL no disponible**: revisar .env, instancia, autenticación, permisos y
+  controlador ODBC. Reiniciar después de cambiar .env.
+- **Faltan tablas/columnas**: ejecutar npm run db:migrate con permisos suficientes.
+- **Certificado**: configurar uno válido; producción no permite omitir su validación.
+- **Sin estilos/órdenes**: registrar datos reales; la instalación no agrega ejemplos.
+- **Ruta incompleta**: indicar módulo de la operación y una línea ejecutora vinculada
+  a la orden.
+- **Distribución pendiente/excesiva**: registrar unidades que cubran prendas ×
+  repeticiones. Una marca de actividad natural no equivale a cantidad asignada.
+- **Disponibilidad faltante**: registrarla una vez en la configuración de jornada.
+- **Eficiencia global no calculable**: completar tiempos y eficiencias; corregir
+  sumas que excedan la disponibilidad o los minutos considerados.
+- **Informe desactualizado**: recalcular; el historial conserva las entradas originales.
+- **Sin apoyo**: revisar saldo confirmado, habilidad, eficiencia y autorización.
+- **CSV inválido**: revisar codificación, delimitador, mapeo, referencias y unidades.
+  Corregir todas las filas con error y validar de nuevo.
+- **Validación CSV vencida**: volver a previsualizar después de cambios de catálogo
+  o de reiniciar el servidor.
+- **Cambios pendientes en una ruta**: guardar antes de cambiar de página. Los filtros
+  no eliminan las operaciones ocultas de la ruta.
+
+## Archivos principales
+
+- src/config/database.js y src/config/catalogs.js: conexión y metadatos.
+- src/services/daily-engine.js, global-efficiency.service.js, support.service.js:
+  motor existente; conserva las fórmulas y la jornada única.
+- src/services/daily.service.js y src/repositories/daily.repository.js:
+  validaciones y persistencia de producción.
+- src/services/admin.service.js, src/repositories/admin.repository.js,
+  src/controllers/admin.controller.js, src/routes/admin.routes.js: administración.
+- src/services/import.service.js, src/utils/csv.js y src/routes/import.routes.js:
+  lectura, validación y confirmación de CSV.
+- public/*.html, public/js/ui.js, admin.js, home.js, reports.js, imports.js y
+  public/css/admin.css: navegación, captura y presentación.
+- public/js/styles.js, detail.js, day-settings.js, analysis.js y analysis-view.js:
+  interfaces de producción conservadas e integradas al diseño compartido.
+- scripts/migrate.js y scripts/sql/001, 002, 003, 004: migraciones de estructura
+  y configuración con conservación de referencias históricas.
+- tests/admin-*.test.js, import.test.js, daily-*.js, api.test.js, frontend.test.js:
+  pruebas administrativas, de integración y de cálculo.
+
+Se trabaja en develop-Yael, conservando el entorno existente, sin crear ramas,
+commits ni push.

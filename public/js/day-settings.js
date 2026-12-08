@@ -1,0 +1,24 @@
+(() => {
+ const S=window.SACOP,$=id=>document.getElementById(id),e=S.escape,id=new URLSearchParams(location.search).get('id');let data;
+ const action=async fn=>{S.message('');try{await fn();}catch(error){S.message(error.message);}};
+ const options=(rows,label)=>'<option value="">Seleccionar…</option>'+rows.map(row=>'<option value="'+e(row.id)+'">'+e(label(row))+'</option>').join('');
+ const workerName=id=>data.workers.find(row=>row.id===id)?.fullName||id,moduleName=id=>data.modules.find(row=>row.id===id)?.name||id;
+ function modules(){const order=data.orders.find(row=>row.id===$('budget-order').value);$('budget-module').innerHTML=options(data.modules.filter(row=>order?.moduleIds.includes(row.id)),row=>row.name);}
+ async function load(){
+  data=await S.api('/api/days/'+id);$('back').href='/ordenes.html?dayId='+id;$('day-name').textContent=data.day.date+' · '+data.day.name;
+  $('availability-list').innerHTML=S.table([{label:'Persona',render:w=>e(w.fullName)},{label:'Minutos disponibles',render:w=>{const a=data.availability.find(a=>a.workerId===w.id);return '<input type="number" min="0" max="1440" step="0.0001" class="form-control" data-minutes="'+e(w.id)+'" aria-label="Minutos de '+e(w.fullName)+'" value="'+e(a?.minutes??'')+'">';}},{label:'Ausente',render:w=>'<input type="checkbox" class="form-check-input" data-absent="'+e(w.id)+'" aria-label="Ausencia de '+e(w.fullName)+'" '+(data.availability.find(a=>a.workerId===w.id)?.absent?'checked':'')+'>'}],data.workers.filter(w=>w.active||data.availability.some(a=>a.workerId===w.id)),'Disponibilidad individual');
+  for(const field of ['budget-worker','auth-worker'])$(field).innerHTML=options(data.workers.filter(w=>w.active),w=>w.fullName);
+  $('budget-order').innerHTML=options(data.orders.filter(o=>o.active),o=>'#'+o.id+' · '+(data.styles.find(s=>s.id===o.styleId)?.code||o.styleId));modules();
+  $('auth-module').innerHTML=options(data.modules.filter(m=>m.active),m=>m.name);
+  $('budget-list').innerHTML=S.table([{label:'Persona',render:r=>e(workerName(r.workerId))},{label:'Orden diaria',render:r=>'#'+e(r.orderId)},{label:'Línea',render:r=>e(moduleName(r.moduleId))},{label:'Minutos considerados',number:true,render:r=>S.number(r.minutes)},{label:'Editar',render:r=>'<button type="button" class="btn btn-sm btn-outline-secondary" data-edit-budget="'+e([r.orderId,r.moduleId,r.workerId].join(':'))+'">Editar</button>'}],data.budgets,'Distribución de mano de obra');
+  // Editing uses the same person/order/module key; saving replaces only that value.
+  $('authorization-list').innerHTML=S.table([{label:'Persona',render:r=>e(workerName(r.workerId))},{label:'Destino',render:r=>e(moduleName(r.moduleId))},{label:'Autorización',render:r=>r.authorized?'Autorizado':'Sin autorización'}],data.authorizations,'Autorizaciones de apoyo');
+ }
+ $('availability-list').addEventListener('change',event=>{if(event.target.dataset.absent&&event.target.checked)document.querySelector('[data-minutes="'+event.target.dataset.absent+'"]').value='0';});
+ $('availability-form').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const rows=[...document.querySelectorAll('[data-minutes]')].filter(input=>input.value!=='').map(input=>({workerId:input.dataset.minutes,minutes:input.value,absent:document.querySelector('[data-absent="'+input.dataset.minutes+'"]').checked}));await S.api('/api/days/'+id+'/availability',{method:'PUT',body:JSON.stringify(rows)});await load();S.message('Disponibilidad guardada para toda la jornada.',false);});});
+ $('budget-order').addEventListener('change',modules);
+ $('budget-list').addEventListener('click',event=>{const button=event.target.closest('[data-edit-budget]');if(!button)return;const [orderId,moduleId,workerId]=button.dataset.editBudget.split(':'),row=data.budgets.find(r=>r.orderId===orderId&&r.moduleId===moduleId&&r.workerId===workerId);$('budget-worker').value=workerId;$('budget-order').value=orderId;modules();$('budget-module').value=moduleId;$('budget-minutes').value=row.minutes;});
+ $('budget-form').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await S.api('/api/days/'+id+'/labor-minutes',{method:'PUT',body:JSON.stringify([{workerId:$('budget-worker').value,orderId:$('budget-order').value,moduleId:$('budget-module').value,minutes:$('budget-minutes').value}])});await load();S.message('Distribución guardada. Vuelve a calcular la jornada para actualizar el informe.',false);});});
+ $('authorization-form').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await S.api('/api/days/'+id+'/support-authorizations',{method:'PUT',body:JSON.stringify([{workerId:$('auth-worker').value,moduleId:$('auth-module').value,authorized:$('auth-approved').checked}])});await load();S.message('Autorización guardada.',false);});});
+ S.ready=action(async()=>{if(!/^[1-9]\d*$/.test(id||''))throw Error('Selecciona una jornada desde la pantalla principal.');await load();});
+})();
