@@ -167,6 +167,6 @@ test('El saldo se presenta en minutos y segundos sin confundir sobrecarga, cero 
   assert.equal(format({remainingMinutes:'13.999'}).value,'14 min 00 s');
   assert.equal(format({remainingMinutes:'0.0083333333333333333333333333333333333333',exact:{remainingMinutes:{numerator:'1',denominator:'120'}}}).value,'0 min 01 s');
   assert.equal(format({remainingMinutes:'-1.025'}).label,'Tiempo excedido');assert.equal(format({remainingMinutes:'-1.025'}).value,'1 min 02 s');
-  assert.equal(format({remainingMinutes:'0'}).label,'Tiempo libre');assert.equal(format({remainingMinutes:'0'}).value,'0 min 00 s');
+  assert.equal(format({remainingMinutes:'0'}).label,'Tiempo por asignar');assert.equal(format({remainingMinutes:'0'}).value,'0 min 00 s');
   assert.equal(format({remainingMinutes:null}).value,'Por definir');assert.equal(format({remainingMinutes:'Infinity'}).value,'Por definir');
 });

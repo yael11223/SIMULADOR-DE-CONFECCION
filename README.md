@@ -75,6 +75,12 @@ la dirección de **Wi-Fi**, incluyendo http:// y el puerto configurado. Esa dire
 es la IP de la computadora; localhost sigue siendo el acceso desde la propia PC.
 Mantener la computadora encendida y el servidor en ejecución durante la presentación.
 
+Para conservar el acceso por red también al iniciar con `npm start` o `npm run dev`,
+configurar `HOST=0.0.0.0` en el archivo local `.env`. Con `HOST=127.0.0.1` esos comandos
+solo permiten entrar desde la propia computadora. Si se comparte la zona móvil
+desde Windows, utilizar la IP de su adaptador Wi-Fi Direct para los dispositivos
+conectados a esa zona.
+
 El modo LAN conserva .env y las credenciales existentes. La conexión a SQL Server
 continúa en la computadora; el celular utiliza la misma aplicación y los mismos datos.
 La API acepta las solicitudes del mismo origen en las direcciones locales de la PC,
@@ -113,7 +119,7 @@ requiere una publicación con autenticación y HTTPS.
    una sola vez. Si falta un reparto, se muestra carga parcial y saldo por definir.
    La barra distingue **Línea 1 en azul** y **Línea 2 en naranja**, con porcentajes
    y saldo libre visibles en el detalle y en las opciones de asignación. Si la carga
-   supera el 100 %, conserva ambos colores, indica la sobrecarga y escala la barra.
+   supera el 100 %, conserva ambos colores, indica el déficit para completar la tarea y escala la barra.
    La cantidad solicitada de la orden se presenta como **Meta**.
    Cada operación muestra **100 % en jornada completa**: las unidades completas
    que realizaría una persona dedicando toda la jornada a esa operación al 100 %,
@@ -121,7 +127,7 @@ requiere una publicación con autenticación y HTTPS.
    pestaña de gráficas incluyen esa referencia por operación. Es independiente de
    las unidades asignadas, el saldo de tiempo y la eficiencia medida del operario.
    Debajo de la barra de cada persona y en su ventana individual aparece el
-   **Tiempo libre** en minutos y segundos, descontando las cargas de todas sus
+   **Tiempo por asignar** en minutos y segundos, descontando las cargas de todas sus
    órdenes y líneas. Si rebasa la jornada, muestra **Tiempo excedido**; si falta
    información, indica **Por definir**. Los segundos se redondean solo al mostrarse.
 6. Pulsar el nombre de una persona para abrir una ventana con su gráfica individual
@@ -528,7 +534,7 @@ La proyección usa el motor conjunto existente, con estas reglas:
 
 - Una operación que cabe en un puesto al 100 % y tiene un solo responsable habitual
   utiliza la cantidad de su orden por las ejecuciones de esa operación. Una
-  eficiencia individual baja mantiene visible su sobrecarga y no activa por sí
+  eficiencia individual baja mantiene visible el déficit para completar la tarea y no activa por sí
   sola puestos adicionales.
 - Cuando la meta exige varios puestos incluso al 100 %, las propuestas habituales
   nuevas reparten las unidades entre los responsables elegidos, según sus eficiencias
@@ -552,6 +558,119 @@ La proyección usa el motor conjunto existente, con estas reglas:
 Las operaciones pendientes muestran sus opciones de asignación y unidades en
 el mismo detalle de la orden. La proyección conserva el historial, las cantidades originales,
 los SAM, las eficiencias y la fórmula de eficiencia global estimada.
+
+### Ocupación por operación y área de mejora
+
+En Inicio → Órdenes, cada operario conserva una sola jornada como referencia del
+100 % de tiempo. La barra de ocupación usa azul para Línea 1 y naranja para Línea 2.
+Cada línea se divide en tramos numerados por operación, con tonos de su mismo color;
+el gris corresponde al tiempo por asignar. Pulsar un tramo, el nombre o **Ver operaciones**
+abre sus actividades de todas las órdenes activas. Los números coinciden con los
+de la tabla de esa ventana. La gráfica circular conserva los colores de cada línea.
+Una sobrecarga mantiene los porcentajes reales y muestra la escala ampliada.
+
+Ambas barras usan los mismos colores por línea y los mismos tonos y números por
+operación: azul claro para Línea 1 y naranja para Línea 2. Cada línea muestra también
+cuántas operaciones tiene asignadas el operario. La primera conserva la ocupación
+por línea. La segunda, **Área de mejora**, toma **toda la jornada como 100 %** y
+colorea el **Trabajo al estándar** con esos mismos colores. El tramo restante gris
+rayado representa el **Área de mejora** de la jornada: suma la **Mejora por
+eficiencia** y el **Tiempo por asignar** en un solo tramo y porcentaje. El tiempo
+por asignar ya está incluido en ese total y se suma una sola vez. La ventana del
+operario conserva el desglose de ambas causas y la leyenda por línea. Cada tramo de
+operación de la segunda barra muestra su porcentaje respecto a toda la jornada.
+Los indicadores debajo repiten el número de operación y su porcentaje para poder
+leer también los tramos pequeños; conservan el acceso al detalle del operario.
+Debajo de cada operación se muestra su **Área de mejora**, también como porcentaje
+de la jornada: los minutos proyectados de esa operación menos su trabajo al
+estándar, divididos entre la disponibilidad diaria. La suma de estas mejoras es
+la parte por eficiencia del total. El tiempo por asignar se añade una sola vez al
+total del operario. Por ejemplo, una operación que ocupa el 60 % de la jornada
+con eficiencia del 80 % tiene 12 % de área de mejora de la jornada.
+
+El cálculo considera únicamente las operaciones con unidades asignadas de los
+estilos en órdenes activas, incluyendo las dos líneas. No incorpora otras habilidades
+sin asignación ni operaciones con cero unidades. Está separado en
+`src/services/worker-improvement.service.js`:
+
+```text
+TIEMPO_REQUERIDO_i = UNIDADES_i × SAM_i / (EFICIENCIA_i / 100)
+FACTOR = mínimo(1, MINUTOS_DISPONIBLES / SUMA(TIEMPO_REQUERIDO_i))
+MINUTOS_PROYECTADOS_i = TIEMPO_REQUERIDO_i × FACTOR
+MINUTOS_AL_ESTANDAR_i = MINUTOS_PROYECTADOS_i × mínimo(EFICIENCIA_i, 100) / 100
+MEJORA_OPERACION_PCT_i = (MINUTOS_PROYECTADOS_i - MINUTOS_AL_ESTANDAR_i) / MINUTOS_DISPONIBLES × 100
+TRABAJO_AL_ESTANDAR_PCT = SUMA(MINUTOS_AL_ESTANDAR_i) / MINUTOS_DISPONIBLES × 100
+MEJORA_EFICIENCIA_PCT = (SUMA(MINUTOS_PROYECTADOS_i) - SUMA(MINUTOS_AL_ESTANDAR_i)) / MINUTOS_DISPONIBLES × 100
+TIEMPO_POR_ASIGNAR_PCT = (MINUTOS_DISPONIBLES - SUMA(MINUTOS_PROYECTADOS_i)) / MINUTOS_DISPONIBLES × 100
+AREA_DE_MEJORA_TOTAL_PCT = MEJORA_EFICIENCIA_PCT + TIEMPO_POR_ASIGNAR_PCT
+```
+
+Los minutos proyectados se limitan proporcionalmente a una sola disponibilidad
+diaria. No son minutos registrados ni se guardan como tiempo realmente trabajado.
+La mejora por eficiencia depende del tiempo de cada operación; no se promedian las
+eficiencias sin ponderarlas. El trabajo al estándar y el área de mejora suman
+exactamente el 100 % de la jornada;
+las cifras visibles se redondean únicamente para su presentación.
+
+Por ejemplo, si las órdenes ocupan el 60 % de la jornada y la eficiencia es del
+80 %, la segunda barra muestra **48 % de trabajo al estándar y 52 % de área de mejora**. El desglose de la ventana muestra **12 % por eficiencia + 40 % por asignar**.
+El tiempo por asignar también se muestra en minutos y segundos. Representa falta
+de carga registrada para las órdenes, no una medición de inactividad real.
+
+Si faltan unidades, SAM, eficiencia o una distribución válida, el conjunto muestra
+**Por definir**; los tiempos desconocidos no se consideran automáticamente sin
+asignar. Ausencias, falta de disponibilidad y eficiencia cero se identifican sin
+inventar porcentajes. Si existe jornada y no hay unidades asignadas, se muestra
+100 % por asignar, sin suponer una eficiencia. Si hay sobrecarga, el tiempo por
+asignar es cero y la primera barra mantiene visible el exceso.
+
+Las eficiencias mayores al 100 % conservan sus cifras en las operaciones; su aporte
+en la segunda barra se limita al tiempo asignado de cada operación. No absorben
+tiempo sin carga ni ocultan la mejora pendiente de otra operación. La tabla mantiene
+la mejora de eficiencia individual respecto al 100 % de cada operación, mientras
+que la barra expresa sus contribuciones respecto a toda la jornada.
+Cambiar unidades recalcula la proyección;
+solo **Guardar análisis** confirma las modificaciones.
+
+Este indicador individual de rendimiento proyectado no modifica la fórmula
+**EFICIENCIA GLOBAL ESTIMADA** pendiente de validación por ingeniería. Esta última
+continúa requiriendo minutos explícitamente registrados y una distribución válida
+de mano de obra por línea.
+
+### Avisos de deficiencia y sobrecarga de trabajo
+
+En Órdenes y en las gráficas del operario, cuando falta tiempo para completar la
+tarea aparece un aviso visible con el motivo y los minutos faltantes:
+
+- **Deficiencia para completar la tarea** si alguna de sus operaciones asignadas
+  tiene eficiencia menor al 100 %.
+- **Sobrecarga de trabajo** si todas esas operaciones tienen eficiencia del 100 %
+  o más y la carga todavía excede la jornada.
+
+El aviso de deficiencia muestra la **eficiencia actual estimada**, la **eficiencia
+requerida** y el **incremento de eficiencia requerido**, expresado en puntos
+porcentuales. Para el conjunto de operaciones asignadas:
+
+```text
+EFICIENCIA_ACTUAL_ESTIMADA = MINUTOS_ESTANDAR / MINUTOS_REQUERIDOS_ACTUALES × 100
+EFICIENCIA_REQUERIDA = MINUTOS_ESTANDAR / MINUTOS_DISPONIBLES × 100
+INCREMENTO_REQUERIDO_PP = máximo(0, EFICIENCIA_REQUERIDA - EFICIENCIA_ACTUAL_ESTIMADA)
+TIEMPO_FALTANTE = máximo(0, MINUTOS_REQUERIDOS_ACTUALES - MINUTOS_DISPONIBLES)
+```
+
+Por ejemplo, una tarea de 600 minutos estándar, eficiencia del 50 % y una jornada
+de 680 minutos requiere una eficiencia media de **88.24 %**: faltan **38.24 puntos
+porcentuales** y, con la eficiencia actual, **520 minutos**. Es una referencia media
+del conjunto de sus operaciones; no significa aumentar todas ellas en los mismos
+puntos. No corresponde a la fórmula de eficiencia global por línea de ingeniería.
+
+La clasificación revisa cada eficiencia individual sin redondearla previamente;
+un promedio del 100 % no oculta operaciones inferiores al estándar. Si la eficiencia
+requerida supera el 100 %, se conserva el resultado y se indica revisar la
+distribución de la carga. Si la tarea ya cabe en la jornada, no aparece este aviso.
+Los datos incompletos, las ausencias, la falta de disponibilidad y las eficiencias
+cero conservan sus estados específicos; no se inventa una brecha calculable.
+Los cálculos de carga, producción y área de mejora conservan sus valores.
 
 ### Puestos en paralelo y equilibrio de la meta
 
@@ -679,7 +798,7 @@ servicios daily-engine, global-efficiency ni support.
 npm test
 ```
 
-Resultado de esta entrega: **190 pruebas automatizadas aprobadas, sin fallos**.
+Resultado de esta entrega: **207 pruebas automatizadas aprobadas, sin fallos**.
 Se conservan las pruebas del motor y se amplían las administrativas, de importación
 y de flujos completos entre la interfaz, API y repositorios en memoria.
 El borrado de operarios verifica confirmación/cancelación, selección de una sola

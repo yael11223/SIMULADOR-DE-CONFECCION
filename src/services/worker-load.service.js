@@ -3,6 +3,7 @@ const {object,integer,decimal,failure}=require('../validators/input'),{R,Fractio
 const same=(a,b)=>String(a)===String(b);
 const {createHash}=require('node:crypto'),validator=require('../validators/daily'),repository=require('../repositories/daily.repository');
 const operationCapacity=require('./operation-capacity.service');
+const workerImprovement=require('./worker-improvement.service');
 function otherWork(data,workerId,excludedRoute){
  let total=R(0);const orders=new Map(data.orders.filter(order=>order.active).map(order=>[order.id,order]));
  for(const route of data.routes.filter(route=>route.active&&route.id!==excludedRoute&&orders.has(route.orderId))){
@@ -97,9 +98,12 @@ function build(snapshot,records,payload={}){
  // the already calculated load; they do not create a second time budget.
  for(const worker of result.workers){
   const available=exact(worker.summary,'availableMinutes'),knownMinutes=exact(worker.summary,'knownAdjustedMinutes'),knownLoad=available?.compare(0)>0?knownMinutes.div(available).mul(100):null,axis=knownLoad?.compare(100)>0?knownLoad:R(100);
+  worker.improvement=workerImprovement.estimate(worker);
   const lines=data.modules.filter(line=>line.active||worker.lineLoads.some(load=>load.moduleId===line.id)).map(line=>{
    const groups=worker.lineLoads.filter(load=>load.moduleId===line.id),minutes=sum(groups.map(group=>exact(group.metrics,'knownMinutes'))),knownPct=available?.compare(0)>0?minutes.div(available).mul(100):null,complete=groups.every(group=>group.complete)&&worker.operations.filter(op=>op.moduleId===line.id).every(op=>!op.incomplete&&!op.impossible);
-   return{moduleId:line.id,name:line.name,complete,metrics:metrics({knownMinutes:minutes,knownPct,pct:complete?knownPct:null,barPct:knownPct?knownPct.div(axis).mul(100):null})};
+   const own=worker.improvement.operations.filter(op=>op.moduleId===line.id),standard=sum(own.map(op=>exact(op.metrics,'standardDayPct')).filter(value=>value!=null)),real=exact(worker.improvement.metrics,'realPct');
+   const operations=own.map(op=>{const required=exact(op.metrics,'requiredMinutes'),credited=exact(op.metrics,'standardDayPct'),share=metrics({lineSharePct:required!=null&&minutes.compare(0)>0?required.div(minutes).mul(100):null,standardLineSharePct:credited!=null&&standard.compare(0)>0?credited.div(standard).mul(100):null});return{...op,metrics:{...op.metrics,...share,exact:{...op.metrics.exact,...share.exact}}};});
+   return{moduleId:line.id,name:line.name,complete,operations,metrics:metrics({knownMinutes:minutes,knownPct,pct:complete?knownPct:null,barPct:knownPct?knownPct.div(axis).mul(100):null,standardPct:real!=null?standard:null,standardBarPct:real?.compare(0)>0?standard.div(real).mul(100):real!=null?R(0):null})};
   });
   worker.capacity={complete:worker.chart.calculable,lines,metrics:metrics({knownLoad,axisMax:axis})};
  }
