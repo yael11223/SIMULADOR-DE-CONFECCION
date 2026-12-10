@@ -1,4 +1,5 @@
 window.SACOP = (() => {
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // Rounding happens only here, for display; large decimal strings never
   // pass through Number and therefore retain their significant digits.
@@ -89,9 +90,20 @@ window.SACOP = (() => {
   function message(text, danger = true) {
     const box = document.getElementById('feedback'); box.hidden = !text; box.className = 'alert ' + (danger ? 'alert-danger' : 'alert-success'); box.textContent = text || '';
   }
-  async function api(url, options = {}) {
+  const sessionReady = (async () => {
     let response;
-    try { response = await fetch(url, { ...options, headers: { ...options.headers, ...(options.body ? { 'Content-Type': 'application/json' } : {}) } }); }
+    try { response = await fetch('/api/auth/session', { cache: 'no-store', credentials: 'same-origin' }); }
+    catch { throw new Error('No fue posible comprobar tu sesión. Revisa la conexión con SACOP e intenta nuevamente.'); }
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.message || 'No fue posible comprobar la sesión.');
+    if (!body.data?.user) { location.replace('/login.html'); throw new Error('Tu sesión terminó. Inicia sesión nuevamente.'); }
+    return body.data;
+  })();
+  async function api(url, options = {}) {
+    const session = await sessionReady;
+    const writing = !['GET', 'HEAD'].includes((options.method || 'GET').toUpperCase());
+    let response;
+    try { response = await fetch(url, { ...options, credentials: 'same-origin', headers: { ...options.headers, ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(writing ? { 'X-CSRF-Token': session.csrfToken } : {}) } }); }
     catch { const label = document.getElementById('connection'); if (label) {label.textContent = 'Sin conexión';label.dataset.state='offline';} throw new Error('No fue posible comunicar con SACOP. Comprueba que el servidor esté iniciado.'); }
     const body = await response.json();
     const connection = document.getElementById('connection');
@@ -101,9 +113,10 @@ window.SACOP = (() => {
       else if(!metadata){connection.textContent='SQL Server conectado';connection.dataset.state='connected';}
       else if(connection.dataset.state!=='connected'){connection.textContent='Servidor disponible';connection.dataset.state='server';}
     }
+    if (response.status === 401) location.replace('/login/' + session.user.role);
     if (!response.ok) throw new Error(body.message || 'No se pudo completar la solicitud.');
     return body.data;
   }
   const metric = (label, value) => `<div class="metric"><span>${escape(label)}</span><strong>${escape(value)}</strong></div>`;
-  return { escape, number, percent, timeBalance, taskTime, workerBadge, taskNotice, operationCount, improvementBar, normalize, lineName, moduleScope, analysisMessage, badge, empty, table, message, api, metric };
+  return { escape, number, percent, timeBalance, taskTime, workerBadge, taskNotice, operationCount, improvementBar, normalize, lineName, moduleScope, analysisMessage, badge, empty, table, message, api, metric, sessionReady };
 })();

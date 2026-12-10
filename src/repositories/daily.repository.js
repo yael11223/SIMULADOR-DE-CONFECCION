@@ -49,6 +49,7 @@ async function removeOrder(scope,dayId,orderId){
  DELETE a FROM dbo.AsignacionDiaria a JOIN dbo.RutaOperacionDiaria r ON r.RutaId=a.RutaId WHERE r.OrdenDiariaId=@order;
  DELETE FROM dbo.RutaOperacionDiaria WHERE OrdenDiariaId=@order;
  DELETE FROM dbo.DistribucionManoObra WHERE OrdenDiariaId=@order;
+ DELETE FROM dbo.CompromisoOrdenProduccion WHERE OrdenDiariaId=@order;
  DELETE FROM dbo.OrdenDiariaModulo WHERE OrdenDiariaId=@order;
  DELETE FROM dbo.OrdenDiaria WHERE OrdenDiariaId=@order AND JornadaId=@day;
  SELECT @@ROWCOUNT AS changed,0 AS used;`);

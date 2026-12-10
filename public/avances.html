@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Avance de producción · SACOP</title>
+  <link rel="icon" type="image/png" href="/images/sacop-emblema.png">
+  <link rel="stylesheet" href="/vendor/bootstrap/css/bootstrap.min.css">
+  <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/admin.css">
+  <link rel="stylesheet" href="/css/progress.css">
+  <link rel="stylesheet" href="/css/production-progress.css">
+  <link rel="stylesheet" href="/css/shift.css">
+  <script defer src="/js/common.js"></script>
+  <script defer src="/js/ui.js"></script>
+  <script defer src="/js/shift-tools.js"></script>
+  <script defer src="/js/production-progress.js"></script>
+  <script defer src="/js/progress.js"></script>
+</head>
+<body data-page="progress">
+  <a class="visually-hidden-focusable" href="#main">Saltar al contenido</a>
+  <header></header>
+  <main id="main" class="container-fluid progress-page">
+    <div class="page-heading">
+      <div><p class="eyebrow">Producción · Seguimiento diario</p><h1>Avance de producción</h1><p class="page-subtitle mb-0">Totales acumulados por operación, orden y módulo. Cada día tiene sus propios cortes.</p></div>
+      <div class="d-flex gap-2 flex-wrap"><button id="progress-calendar" type="button" class="btn btn-outline-primary" hidden><i class="bi bi-calendar3 me-2" aria-hidden="true"></i>Jornada y bihorarios</button><button id="progress-refresh" type="button" class="btn btn-outline-secondary"><i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>Actualizar</button></div>
+    </div>
+    <div id="feedback" role="status" hidden></div>
+    <div id="progress-empty" class="alert alert-info" hidden></div>
+    <div class="progress-view-tabs" role="tablist" aria-label="Seguimiento de producción">
+      <button id="view-captures" type="button" role="tab" aria-selected="true" class="active">Capturas por corte</button>
+      <button id="view-alerts" type="button" role="tab" aria-selected="false" hidden>Alertas de captura<span id="progress-alert-count" hidden></span></button>
+    </div>
+    <section class="card mb-4"><div class="progress-filters">
+      <div id="progress-day-field"><label for="progress-day" class="form-label">Plan de trabajo</label><select id="progress-day" class="form-select"></select></div>
+      <div><label id="progress-date-label" for="progress-date" class="form-label">Día de captura</label><input id="progress-date" type="date" class="form-control" aria-describedby="progress-date-help" readonly><div id="progress-date-help" class="form-text">Fecha automática · Hora de Ciudad de México.</div></div>
+      <div id="progress-module-field"><label for="progress-module" class="form-label">Módulo de producción</label><select id="progress-module" class="form-select"></select></div>
+    </div></section>
+    <section id="captures-view" role="tabpanel" aria-labelledby="view-captures">
+      <div id="progress-lines" class="progress-lines" role="tablist" aria-label="Línea de producción"></div>
+      <p id="progress-line-warning" class="alert alert-info" role="status" hidden></p>
+      <p id="progress-schedule-note" class="progress-explanation"></p>
+      <div id="progress-schedule" class="progress-schedule" aria-label="Cortes de la jornada"></div>
+      <section id="progress-workspace" class="card mt-4" hidden>
+        <div class="card-header progress-capture-heading"><div><p id="capture-module" class="eyebrow mb-1"></p><h2 id="capture-title" class="section-title mb-1"></h2><p id="capture-window" class="small muted mb-0"></p></div><span id="capture-timer" class="capture-timer" role="status"></span></div>
+        <div class="progress-capture-summary"><span id="capture-completion"></span><span>Captura el <strong>total acumulado de prendas de hoy</strong>. Escribe 0 si todavía no hubo avance.</span></div>
+        <div id="capture-production" aria-live="polite"></div>
+        <div class="toolbar"><div class="search-control"><i class="bi bi-search" aria-hidden="true"></i><input id="capture-search" class="form-control" type="search" placeholder="Buscar orden, operación u operario" aria-label="Buscar en las operaciones del módulo"></div></div>
+        <form id="progress-form">
+          <fieldset id="capture-fields" disabled><legend class="visually-hidden">Prendas acumuladas por operación</legend><div id="progress-operations"></div></fieldset>
+          <div class="progress-savebar"><p id="capture-help" class="small muted mb-0"></p><button id="capture-save" type="submit" class="btn btn-primary" disabled><i class="bi bi-check2-circle me-2" aria-hidden="true"></i>Guardar avance</button></div>
+        </form>
+      </section>
+    </section>
+    <section id="alerts-view" role="tabpanel" aria-labelledby="view-alerts" hidden>
+      <div class="progress-alert-heading"><div><h2 class="section-title">Alertas de captura</h2><p id="alerts-explanation" class="small muted mb-0"></p></div><button id="alerts-read" type="button" class="btn btn-outline-primary" disabled>Marcar como leídas</button></div>
+      <div id="progress-alerts" class="card"></div>
+      <div id="day-end-reports" hidden></div>
+    </section>
+    <footer>Hora de Ciudad de México · Ventanas de 10 minutos verificadas por el servidor · Las capturas no cambian la meta de la orden</footer>
+  </main>
+</body>
+</html>

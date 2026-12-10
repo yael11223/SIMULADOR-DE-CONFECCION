@@ -2,6 +2,10 @@ const test=require('node:test'),assert=require('node:assert/strict'),{once}=requ
 const app=require('../src/app'),catalogRepository=require('../src/repositories/catalog.repository'),adminRepository=require('../src/repositories/admin.repository'),{definition}=require('../src/config/catalogs'),{fixture}=require('./admin-fixtures.cjs'),{page,wait}=require('./browser-fixture.cjs');
 const dailyService=require('../src/services/daily.service'),dailyEngine=require('../src/services/daily-engine'),{fixture:dailyFixture}=require('./daily-fixtures.cjs');
 async function setup(t){
+ require('./auth-fixture.cjs').authorize(t);
+ // These regression tests isolate the existing confirmation and allocation UI.
+ // New deadline, closure and notification rules are covered by shifts-and-closing tests.
+ t.mock.method(require('../src/services/order-lifecycle.service'),'conclude',async(id,input)=>dailyService.concludeOrder(id,input));
  const data=fixture(),writes=[],imports=new Map();
  t.mock.method(catalogRepository,'list',async entity=>structuredClone(data[entity]));
  t.mock.method(catalogRepository,'save',async(entity,values,key)=>{
@@ -9,8 +13,10 @@ async function setup(t){
   else{const row={...values},schema=definition(entity);if(schema.keys.length===1&&!Object.hasOwn(row,schema.keys[0]))row[schema.keys[0]]=data[entity].reduce((max,r)=>Math.max(max,r[schema.keys[0]]),0)+1;data[entity].push(row);}return true;
  });
  t.mock.method(adminRepository,'transaction',async action=>action({memory:true}));
+ t.mock.method(adminRepository,'createOperation',async(scope,values)=>{await catalogRepository.save('operaciones',values,null,scope);return{...data.operaciones.at(-1)};});
  t.mock.method(adminRepository,'styleSequences',async(_s,id,rows)=>{for(const row of rows)Object.assign(data['operaciones-estilo'].find(r=>r.EstiloOperacionId===row.EstiloOperacionId),{Secuencia:row.Secuencia});});
  t.mock.method(adminRepository,'orderList',async()=>[]);t.mock.method(adminRepository,'analyses',async()=>[]);
+ t.mock.method(require('../src/services/progress.service'),'overview',async input=>({date:'2026-12-09',serverTime:'2026-12-09T15:00:00.000Z',active:true,lineId:input.lineId,lines:[],modules:[],unassignedLineCount:0}));
  t.mock.method(adminRepository,'importRecord',async hash=>imports.get(hash)||null);t.mock.method(adminRepository,'saveImport',async(_s,_kind,hash,summary)=>{imports.set(hash,{id:'1',summary:JSON.stringify(summary)});return{id:'1'};});
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
  const handler=(url,method,body)=>fetch('http://127.0.0.1:'+server.address().port+url.pathname+url.search,{method,headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});
@@ -150,7 +156,7 @@ test('Los filtros, paginación, modal de edición y menú contraíble conservan 
  d.querySelector('#admin-list [data-grid-page="1"]').click();assert.match(d.querySelector('#admin-list tbody').textContent,/OP-16/);
  d.getElementById('admin-search').value='OP-35';d.getElementById('admin-search').dispatchEvent(new w.Event('input'));assert.equal(d.querySelectorAll('#admin-list tbody tr').length,1);
  d.querySelector('[data-edit="35"]').click();assert.equal(d.getElementById('edit-Codigo').value,'OP-35');d.querySelector('[data-modal-close]').click();
- d.getElementById('nav-toggle').click();assert.equal(d.body.classList.contains('nav-collapsed'),true);assert.equal(d.querySelectorAll('.sidebar .nav-item').length,6);assert.deepEqual(errors,[]);
+ d.getElementById('nav-toggle').click();assert.equal(d.body.classList.contains('nav-collapsed'),true);assert.equal(d.querySelectorAll('.sidebar .nav-item').length,7);assert.deepEqual(errors,[]);
  const target=d.createElement('div');d.body.append(target);const options={columns:[{label:'Registro',render:r=>String(r)}],rows:Array.from({length:35},(_,i)=>i+1),caption:'Control',preservePage:true};w.SACOP.ui.grid(target,options);target.querySelector('[data-grid-page="1"]').click();w.SACOP.ui.grid(target,options);assert.match(target.querySelector('tbody').textContent,/16/);assert.equal(target.dataset.gridPage,'2');
 });
 test('La importación completa exige vista previa, confirmación y autorización individual de cambios',async t=>{

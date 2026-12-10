@@ -8,9 +8,10 @@ const {allowsArea}=require('../utils/module-scope');
 const missing=()=>Object.assign(new Error('Jornada u orden diaria no encontrada.'),{status:404});
 async function snapshot(dayId,scope=null){const value=await repository.snapshot(dayId,scope);if(!value)throw missing();return value;}
 async function day(dayId){return snapshot(validator.big(dayId,'Jornada'));}
-async function saveDay(payload,dayId=null){const value=validator.day(payload);if(dayId){dayId=validator.big(dayId);return repository.transaction(dayId,async scope=>{const result=await repository.saveDay(value,dayId,scope);if(!result)throw missing();return result;});}return repository.saveDay(value);}
+async function saveDay(payload,dayId=null,actor){const value=validator.day(payload);if(dayId){dayId=validator.big(dayId);return repository.transaction(dayId,async scope=>{if(actor&&value.minutes!=='675'&&await require('../repositories/shift.repository').hasCalendar(dayId,scope))throw failure('La jornada publicada de 07:00 a 19:00 debe conservar 675 minutos netos.');const result=await repository.saveDay(value,dayId,scope);if(!result)throw missing();return result;});}return repository.saveDay(value);}
 async function availability(dayId,payload){dayId=validator.big(dayId);const rows=validator.availability(payload);return repository.transaction(dayId,async scope=>{const data=await snapshot(dayId,scope);for(const row of rows)if(!data.workers.some(worker=>worker.id===row.workerId))throw failure('Selecciona un operario registrado.');await repository.availability(scope,dayId,rows);return{saved:true};});}
-async function concludeOrder(orderId,payload={}){
+async function concludeOrder(orderId,payload={},actor){
+ if(actor)return require('./order-lifecycle.service').conclude(orderId,payload,actor);
  object(payload,[]);orderId=validator.big(orderId,'Orden diaria');const dayId=await repository.orderDay(orderId);if(!dayId)throw missing();
  return repository.transaction(dayId,async scope=>{if(!await repository.concludeOrder(scope,dayId,orderId))throw missing();return{id:orderId,dayId,active:false,message:'Orden concluida. Ya no cuenta en las cargas activas; su distribución e historial se conservaron.'};});
 }

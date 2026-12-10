@@ -100,9 +100,533 @@ ese caso, utilizar una red que permita esa comunicación o la zona Wi-Fi del cel
 Estos comandos preparan el acceso en la misma red; el acceso desde redes externas
 requiere una publicación con autenticación y HTTPS.
 
+## Usuarios e inicio de sesión · versión 0.2
+
+La dirección principal (`/` o `/index.html`) muestra primero el selector de perfiles.
+También está disponible en `/login.html`, por ejemplo
+`http://localhost:3000/login.html`. Cada perfil tiene su propia pantalla:
+
+| Perfil | Pantalla |
+| --- | --- |
+| Administrador | `/login/admin` |
+| Coordinador de área | `/login/administrativos` |
+| Ingeniería | `/login/ingenieria` |
+| Líderes de línea | `/login/lideres-linea` |
+
+El servidor valida usuario, contraseña y rol. Una cuenta de Ingeniería no puede
+iniciar sesión desde el login de Administrador, aunque la contraseña sea correcta.
+**Cambiar perfil** vuelve al selector. Las pantallas se adaptan a computadora y celular.
+
+### Primera cuenta de administrador
+
+1. Configurar la conexión existente a SQL Server y ejecutar `npm run db:migrate`.
+   La migración `008-user-access.sql` añade `UsuarioSistema` y `SesionUsuario`,
+   sin cuentas predeterminadas ni cambios en los registros de producción.
+2. Iniciar el servidor y abrir **http://localhost:3000/login/admin** desde la
+   computadora donde se ejecuta SACOP. Usar el puerto configurado si es distinto.
+3. Cuando todavía no existen cuentas, aparece **Primera configuración**. Escribir
+   el nombre de la persona, su usuario y una contraseña de 15 a 128 caracteres,
+   y confirmarla. Se puede utilizar una frase. La contraseña no se solicita por chat.
+4. Pulsar **Crear cuenta de administrador**. La cuenta queda autenticada y se
+   abre **Usuarios y accesos**. Esta configuración se deshabilita al existir una cuenta.
+
+La creación inicial está limitada a conexiones locales de la computadora y se
+serializa en SQL para impedir dos administradores iniciales por solicitudes simultáneas.
+Para el acceso posterior desde celular, utilizar la dirección de red y el login de
+Administrador con la misma cuenta. Cada dirección mantiene su propia cookie de sesión.
+
+### Funciones del administrador
+
+El administrador conserva las funciones existentes del sistema. En **Usuarios y
+accesos** (`/usuarios.html`) puede consultar cuentas, buscar por nombre o usuario,
+filtrar por rol y crear usuarios con nombre de persona, usuario, contraseña y rol.
+El nombre de usuario es único y no distingue mayúsculas. Se ofrecen los cuatro
+perfiles de la tabla anterior. Las contraseñas no aparecen en la lista ni en las API.
+El registro de usuarios está reservado al administrador, tanto en la pantalla como
+en las peticiones directas al servidor.
+
+Cada cuenta incluye **Eliminar**. La confirmación muestra la persona, el usuario
+y su rol. Al confirmar, la cuenta desaparece de la lista, se revocan todas sus
+sesiones y se retira su módulo a cargo, si lo tenía. Se conserva su identidad en
+SQL para mantener las capturas, alertas y demás historial de producción; el usuario
+de acceso permanece reservado. No se puede eliminar la propia cuenta ni dejar
+el sistema sin un administrador activo. Estas reglas se comprueban también en
+el servidor y se aplican en una transacción ante solicitudes simultáneas.
+
+La migración `011-user-removal.sql`, incluida en `npm run db:migrate`, añade la
+marca `EliminadoEnUTC` sin eliminar cuentas ni modificar sus accesos existentes.
+`DELETE /api/auth/users/:id` requiere sesión de Administrador, token CSRF y JSON
+del mismo origen. Las cuentas eliminadas no pueden volver a iniciar sesión.
+
+**Ingeniería** puede consultar y modificar las demás secciones: órdenes, operaciones,
+operarios y habilidades, estilos, módulos y líneas e integración de datos. Conserva
+las acciones de registro, edición, eliminación y análisis disponibles en esas
+secciones, con las validaciones existentes. **Usuarios y accesos** no aparece en su
+menú; el servidor impide abrir esa pantalla, consultar cuentas o crear usuarios.
+La plantilla de usuarios se sirve desde `src/views`, fuera de los archivos estáticos,
+para impedir su acceso mediante enlaces alternativos. El Coordinador de área recibe todas
+las alertas de captura. Líderes de línea ingresa a la captura del módulo asignado,
+sin permisos para gestionar cuentas o cambiar la planeación y los catálogos.
+
+La barra superior muestra el **nombre**, **rol** y la hora de Ciudad de México,
+actualizada cada segundo a partir de la hora del servidor. **Cerrar sesión** revoca
+el acceso en el servidor y devuelve al login del perfil utilizado.
+
+### Sesiones y protección del acceso
+
+Las páginas de trabajo y las API de negocio requieren una sesión válida. La salud
+básica (`/api/health`), las pantallas de login y sus recursos estáticos son públicos.
+Sin sesión, las páginas redirigen al login y las API responden **401**. La gestión
+de usuarios responde **403** si la cuenta autenticada no es administrador.
+
+Las contraseñas se guardan mediante `scrypt` de `node:crypto`, con sal individual
+y parámetros N=131072, r=8, p=1. Las sesiones utilizan un token aleatorio de 256 bits;
+SQL conserva únicamente su huella SHA-256. La cookie es `HttpOnly`, `SameSite=Strict`
+y `Secure` con HTTPS o en producción. No se guardan contraseñas ni tokens de sesión
+en localStorage. La sesión vence a las 8 horas o después de 30 minutos sin peticiones
+autenticadas; reiniciar Node no convierte el cierre de sesión en un acceso válido.
+
+Cada escritura autenticada envía `X-CSRF-Token`, obtenido de `/api/auth/session`;
+también se conserva la validación de JSON y del mismo origen. El login limita los
+intentos por dirección IP y por usuario durante 15 minutos. Las respuestas no
+revelan si falló el usuario, la contraseña o el perfil. La configuración de producción
+requiere HTTPS; no se debe publicar el acceso con contraseñas mediante HTTP.
+
+No se añadieron dependencias: se utiliza `node:crypto` y la conexión SQL existente.
+El desarrollo corresponde a **0.2.0**; la versión publicada **v0.1** se conserva.
+
+## Captura diaria de producción por módulo
+
+**Avance de producción** (`/avances.html`) registra prendas acumuladas por operación
+y orden. La migración `009-production-progress.sql`, incluida en `npm run db:migrate`,
+añade las asignaciones de líderes, cortes, capturas y alertas. No añade cuentas,
+responsables, cantidades ni reportes de ejemplo.
+
+### Preparar el acceso de un líder
+
+1. Como Administrador, crear una cuenta con el rol **Líderes de línea** en
+   **Usuarios y accesos**.
+2. En su fila, pulsar **Asignar módulo / línea**, seleccionar el módulo a cargo
+   (Preparación delantera, Preparación trasera o Ensamble) y elegir Línea 1, Línea 2
+   o ambas, según la responsabilidad real de esa persona.
+3. El líder entra por `/login/lideres-linea`. El sistema abre directamente la captura
+   y muestra únicamente las operaciones del módulo asignado.
+
+Los módulos corresponden a `AreaProduccion`; Línea 1 y Línea 2 siguen siendo las
+líneas de ejecución. La captura muestra pestañas separadas para **Línea 1** y
+**Línea 2**. Cada pestaña contiene únicamente sus órdenes, operaciones, responsables,
+metas y acumulados. Un cambio de módulo entra en vigor
+en el servidor y no requiere crear otra cuenta. Sin asignación no se puede capturar.
+
+**Ensamble sigue siendo un solo módulo.** Puede asignarse a un líder de Línea 1 y
+a otro de Línea 2. Un líder con línea específica solo consulta y captura las
+operaciones activas de los estilos de las órdenes de esa línea. El servidor rechaza
+peticiones a otra línea y calcula las faltas de captura únicamente dentro de su
+responsabilidad. Una modificación de línea entra en vigor en el servidor aunque
+el líder ya tuviera abierta la pantalla.
+
+La migración `013-leader-line-scope.sql` añade `LineaId` a la asignación del líder.
+Las asignaciones anteriores con `NULL` conservan acceso a ambas líneas hasta que
+el administrador elija una. Enviar una actualización que omite `lineId` conserva
+la línea ya configurada; `lineId: null` selecciona ambas de forma explícita.
+
+El estado de cada corte y su número de operaciones reportadas se calculan por línea.
+Completar Línea 1 no completa Línea 2. Los borradores se conservan al cambiar de
+pestaña; **Guardar avance** guarda solo la línea que se está viendo. Si una línea
+no tiene operaciones activas para ese módulo, se muestra vacía. Las operaciones
+sin una línea definida no se copian a ambas y necesitan configurarse en la orden.
+Las alertas identifican la línea de cada operación pendiente y conservan la regla
+de una falta por líder y corte, con escalamiento desde la tercera falta del día.
+
+La migración `010-progress-lines.sql` conserva los reportes existentes y permite
+guardar por separado una misma operación de una orden si se ejecuta en otra línea.
+Las cantidades, versiones y validaciones de acumulado se mantienen por línea.
+
+### Avance de producción en Inicio
+
+**Inicio** (`/ordenes.html`) incorpora el seguimiento de producción de hoy junto
+a las órdenes. Las pestañas de **Línea 1** y **Línea 2** muestran por separado las
+tarjetas de cada módulo y su gráfica por bihorario. La vista se actualiza cada
+30 segundos y se puede contraer. **Ver capturas** abre el módulo y la línea
+seleccionados; los líderes conservan su pantalla de captura y sus permisos.
+
+La gráfica usa únicamente capturas guardadas, sin requerir ni guardar un análisis:
+
+- **Todo el módulo:** avance de operaciones en porcentaje, calculado como la suma
+  de sus acumulados dividida entre la suma de sus metas por operación, por 100.
+  Este porcentaje no es eficiencia global ni representa prendas terminadas únicas.
+- **Una operación:** prendas acumuladas y producidas en cada periodo para esa
+  operación de la orden seleccionada.
+- **Producido en el periodo:** acumulado actual menos acumulado del corte anterior;
+  el primer corte parte de cero. Si falta un reporte o un corte anterior, el
+  resultado queda pendiente. Un reporte explícito de cero sí es válido.
+- **Meta del periodo:** referencia de avance uniforme desde las 07:00, proporcional
+  a los minutos productivos de ese periodo respecto a los 675 netos de la jornada
+  publicada. Descuenta la comida del módulo y el descanso común; no estima capacidad.
+  Los horarios anteriores conservan sus referencias originales.
+- **Ritmo frente al corte anterior:** cambio porcentual de la producción por minuto,
+  para comparar periodos de distinta duración. Sin un periodo anterior válido o
+  con una base de cero, se muestra por definir.
+
+La consulta `GET /api/progress/overview?dayId=…&lineId=…` establece la fecha actual
+del servidor, respeta el módulo asignado a cada líder y no crea cortes, reportes
+ni análisis. Las operaciones de órdenes concluidas no se incluyen en el avance
+activo; sus capturas guardadas se conservan.
+
+### Retraso de producción por bihorario
+
+El Líder de línea ve en **Capturas** la barra de avance de su módulo y de cada
+operación activa de la línea seleccionada. **Producción con retraso** identifica
+una cantidad acumulada guardada inferior a la meta acumulada del bihorario:
+`meta de la orden × minutos productivos transcurridos al corte / minutos netos`.
+El horario publicado descuenta la comida del módulo y el descanso común de los
+675 minutos netos; los horarios anteriores mantienen su referencia original.
+La barra compara el avance de la orden con esa referencia, sin estimar eficiencia.
+
+El **Coordinador de área** y el Administrador consultan el mismo cálculo en
+Capturas e Inicio, incluyendo el estado de cada bihorario, las operaciones con
+retraso y su brecha en prendas. Un adelanto en otra operación no oculta un retraso.
+El aviso desaparece del corte actual cuando sus acumulados alcanzan la referencia;
+los bihorarios anteriores conservan su resultado para consulta.
+
+Una captura ausente no se convierte en cero ni se arrastra desde el corte anterior.
+Un módulo con capturas parciales no presenta un porcentaje total confirmado,
+pero sí identifica los retrasos de las operaciones que tienen datos. El resumen
+de Inicio corresponde al último bihorario abierto, aunque todavía no tenga datos.
+**Sin captura** o **Captura parcial** se distinguen del retraso de producción; sin
+horario publicado la meta se muestra pendiente. Se mantienen las ventanas de diez
+minutos, el alcance por módulo y línea, los borradores y las alertas de captura
+existentes. Los indicadores son visuales y no generan sonidos ni nuevos registros.
+
+### Cortes y ventana de captura
+
+El reloj y las fechas usan **America/Mexico_City**. La jornada es de **07:00 a
+19:00**: 720 minutos, menos 30 de comida por módulo y 15 de descanso común,
+para un total de **675 minutos netos**. El **Coordinador de área** o Administrador
+publica los horarios desde **Inicio → Jornada y bihorarios** o desde Capturas.
+La propuesta inicial de bihorarios es:
+
+| Corte | Abre | Cierra |
+| --- | --- | --- |
+| Primer bihorario | 09:00 | 09:10 |
+| Segundo bihorario | 11:00 | 11:10 |
+| Tercer bihorario | 13:00 | 13:10 |
+| Cuarto bihorario | 15:00 | 15:10 |
+| Quinto bihorario | 17:00 | 17:10 |
+| Cierre de jornada | 19:00 | 19:10 |
+
+La ventana incluye la hora de apertura y excluye la hora de cierre: a las 09:10 ya
+no se puede guardar el primer corte. El servidor aplica esta regla aunque se cambie
+la hora del celular. La comida se define por módulo y el descanso de 15 minutos es
+común. No pueden superponerse. La referencia de las gráficas descuenta los descansos
+de ese módulo; no convierte 675 minutos netos en una salida anticipada.
+
+Publicar el horario ajusta la jornada y las disponibilidades completas a 675
+minutos; conserva ausencias, jornadas parciales y asignaciones. Los bihorarios
+que ya abrieron deben conservar su hora. Los anteriores a esta actualización
+mantienen sus capturas e identidad hasta que se publique un horario compatible.
+Para un día nuevo sin horario publicado, la captura queda pendiente de configuración
+y no se generan faltas por ventanas que todavía no fueron habilitadas.
+
+El día de captura es independiente de la fecha original del plan de trabajo: las
+órdenes que permanecen activas pueden reportarse cada día y sus acumulados se
+reinician al cambiar la fecha. Las capturas anteriores quedan conservadas.
+La pantalla establece automáticamente el día actual según el reloj del servidor
+en Ciudad de México; el líder no tiene que seleccionarlo ni puede cambiarlo. Si la
+pantalla permanece abierta al pasar al día siguiente, carga los cortes de la nueva
+fecha sin trasladar cantidades pendientes del día anterior. El selector de fechas
+solo se habilita para consultar alertas anteriores, sin permitir capturas atrasadas.
+
+### Edición de operaciones desde estilos y copia de rutas
+
+En **Estilos → Asignar operaciones**, Ingeniería y Administrador pueden pulsar el
+nombre de una operación, tanto en la ruta como en el catálogo disponible, y guardar
+su nombre desde esa misma pantalla. El cambio es global: se actualiza `Operacion.Nombre`
+y se muestra en todos los estilos que utilizan ese mismo ID. El SAM, las habilidades,
+las eficiencias y los identificadores se conservan. Las repeticiones, el orden y
+las selecciones pendientes de la ruta no se pierden al renombrar.
+
+La cantidad elegida en **Registros por página** se conserva al reordenar, quitar,
+guardar, buscar o recibir actualizaciones. Cada tabla recuerda su propia cantidad
+en el navegador, también al volver a abrir la pantalla. Las flechas de secuencia
+conservan la página actual; las búsquedas comienzan en la primera página manteniendo
+la cantidad seleccionada. El selector y los botones del paginador permanecen en
+el DOM al actualizar las filas, para evitar que se cierre el desplegable mientras
+se está utilizando. Si el navegador bloquea el almacenamiento local, la cantidad
+se conserva durante el trabajo en la pantalla.
+
+Para retirar una operación de un estilo, se puede pulsar **Quitar del estilo** en
+la primera columna o desmarcar **En el estilo**. Sale inmediatamente de la ruta
+pendiente y vuelve al **Catálogo disponible**. El cambio se confirma con
+**Guardar ruta del estilo**. Antes de guardar puede añadirse otra vez, conservando
+las ejecuciones por prenda que se estaban editando. Quitar una operación recién
+añadida sin guardar no crea una relación inactiva innecesaria.
+
+La pantalla muestra únicamente las relaciones activas. Las que ya estaban
+inactivas vuelven a estar disponibles para añadir, si la operación del catálogo
+continúa activa. Al guardar un retiro se desactiva `EstiloOperacion`, conservando
+su ID y las referencias históricas; la operación, sus habilidades y los demás
+estilos se conservan. Al añadirla de nuevo se reactiva la misma relación, sin
+duplicarla. Las relaciones inactivas se sitúan después de las secuencias activas
+para permitir reordenar y reutilizar posiciones de la ruta visible.
+
+`PUT /api/admin/styles/:id/operations` admite `removedOperationIds` junto con
+`operations`. Los retiros deben ser explícitos y pertenecer al estilo; omitir una
+relación sin solicitar su retiro conserva la relación existente. No puede
+enviarse la misma operación para añadir y quitar simultáneamente. El guardado,
+las desactivaciones y los cambios de secuencia comparten una transacción: un fallo
+revierte todo. También puede guardarse una ruta vacía retirando sus operaciones.
+
+En esa misma pantalla, **Crear operación** permite registrar nombre,
+descripción, SAM y **módulo donde se realiza**, con un código automático. Solo Ingeniería y Administrador
+pueden usar esta acción. El módulo es obligatorio y debe estar activo; el SAM
+puede dejarse vacío cuando aún no se conoce, sin inventar un tiempo estándar.
+La operación se guarda inmediatamente en el catálogo y se añade al borrador de
+la ruta. Hay que pulsar **Guardar ruta del estilo** para guardar esa relación.
+Cancelar el formulario no crea registros. Los cambios pendientes y las selecciones
+del catálogo se conservan al crearla.
+
+El campo **Código automático** propone un código según el módulo y las iniciales
+del nombre, seguido de un consecutivo. Por ejemplo, **Ensamble** y
+**DESHEBRAR Y REVISAR PRENDA COMPLETA** generan `ENS-DRPC-001`; si ya existe, se
+utiliza `ENS-DRPC-002`. Preparación delantero usa `PD`, Preparación trasero `PT`;
+el prefijo se obtiene del nombre del módulo y también admite módulos nuevos.
+Las palabras de enlace y los acentos se omiten en las iniciales. El editor
+compatible y las altas por la API del catálogo sin módulo definido utilizan `GEN`.
+El código de una operación ya guardada no se recalcula al cambiar su nombre o
+módulo, para conservar sus referencias.
+
+`GET /api/admin/operations/code?name=...&moduleId=...` ofrece únicamente la
+propuesta y no reserva códigos ni crea registros. Al guardar sin `Codigo` (o con
+valor vacío), el servidor genera el código definitivo dentro de la transacción
+compartida de administración, considerando los códigos activos e inactivos.
+Esto evita repeticiones entre altas simultáneas desde estilos o el catálogo.
+El código mostrado puede cambiar si otra persona registra la misma propuesta
+antes de guardar; la respuesta y la lista muestran el código definitivo.
+Las integraciones pueden seguir enviando códigos explícitos.
+
+El **ID interno `OperacionId`** lo asigna SQL Server mediante `IDENTITY` al
+insertar. No se captura ni se calcula a partir de otros campos. Esta diferencia
+permite generar un código descriptivo y mantener estables las relaciones con
+estilos, habilidades y registros históricos. La generación automática está
+disponible al crear desde estilos, Operaciones y el editor compatible de catálogos.
+
+Pulsar el **nombre del módulo** de una operación abre su selector, tanto en la ruta
+como en el catálogo disponible. Este cambio también es global: modifica únicamente
+`Operacion.AreaId` y se refleja en todos los estilos que usan ese ID, sin duplicar
+la operación ni alterar SAM, habilidades o eficiencias. Se verifica el módulo
+anterior para detectar ediciones simultáneas. Las nuevas API son
+`POST /api/admin/operations` y `PUT /api/admin/operations/:id/module`, protegidas
+por sesión, CSRF, origen y permisos de Ingeniería/Administrador.
+
+El contador **Módulos en la ruta** se actualiza al cambiar el módulo. Los avisos de
+cambios recibidos desde otra pestaña se conservan mientras haya una ventana abierta
+y se aplican cuando se cierra, sin descartar los borradores de la ruta, sus
+repeticiones, búsquedas o selecciones. Si llega otro aviso durante una consulta,
+se realiza una actualización posterior para no perder el cambio más reciente.
+
+Los formularios de edición de operaciones envían únicamente los campos modificados.
+Editar una descripción no vuelve a guardar el módulo que tenía el formulario al
+abrirse. Las ediciones simples y el editor compatible que modifican `AreaId`
+mediante `PUT /api/catalogs/operaciones` requieren `previousModuleId` con el módulo
+anterior (o `null` si estaba pendiente).
+El servidor compara ese valor y guarda dentro de la misma transacción que usan
+los cambios desde estilos y módulos. Si otro usuario ya cambió el módulo, devuelve
+HTTP 409 y no guarda ningún campo de ese formulario. La ventana conserva lo escrito
+para revisarlo; al cerrarla y volver a abrirla se obtiene el módulo vigente. El
+editor compatible de catálogos utiliza la misma protección.
+
+Para **Ingeniería** y **Administrador**, **Operaciones → Nueva operación** y
+**Crear operación** desde un estilo utilizan el mismo formulario completo:
+código automático, nombre, descripción, SAM opcional, módulo obligatorio y personal
+con eficiencia individual. Ambas entradas usan el mismo guardado transaccional
+`POST /api/admin/operations`. Al crear desde Operaciones, el catálogo y los perfiles
+quedan actualizados inmediatamente; desde Estilos se añade además al borrador de
+la ruta, que se confirma con **Guardar ruta del estilo**. Las demás autorizaciones
+de los perfiles se conservan.
+
+**Editar operación**, para esos mismos perfiles, abre también el formulario
+completo y precarga el módulo, los datos del catálogo, las actividades naturales,
+las habilidades adicionales y sus eficiencias actuales. Permite añadir personal,
+cambiar su clasificación o porcentaje y retirar habilidades desde una sola ventana.
+El código existente y el ID interno se conservan al cambiar el nombre o módulo;
+el código solo cambia si se edita explícitamente su campo.
+
+La edición completa utiliza `PUT /api/catalogs/operaciones` con `key`, los `values`
+modificados y una copia `previous` de la operación y sus habilidades al abrirla.
+Se envía `skills` únicamente cuando cambió la selección, clasificación o eficiencia.
+El servidor compara los campos editados y las habilidades afectadas dentro de la
+misma transacción. Una descripción puede guardarse conservando un módulo cambiado
+externamente; si hay un conflicto en un campo que se intenta cambiar o en las
+habilidades editadas, responde HTTP 409 y la ventana conserva lo escrito.
+
+Al retirar una habilidad se desactiva su relación y su responsabilidad habitual
+en líneas, conservando las claves y los registros históricos. Reactivar una
+habilidad reutiliza su clave y propone el porcentaje que ya estaba registrado.
+Los porcentajes existentes sin medición permanecen **Pendientes** hasta que se
+capturen; no se completan automáticamente. Las habilidades activas de personal
+inactivo se muestran para poder conservarlas o retirarlas, con sus valores y
+clasificación protegidos mientras el operario siga inactivo. Cancelar no guarda
+cambios; un error de guardado revierte también los cambios del catálogo.
+
+El personal se puede registrar en
+tres tablas: **Saben realizarla** a la izquierda (habilidades adicionales),
+**Todos los operarios** al centro y **Operarios naturales** a la derecha.
+Cada tabla tiene un buscador por nombre completo o número de empleado. La tabla
+central muestra el personal activo que todavía no se ha seleccionado; sus botones
+**Habilidad** y **Natural** permiten clasificarlo. En cada selección se captura la
+**eficiencia individual para esta operación**, expresada como porcentaje: `80`
+significa 80 %. No se completa automáticamente ni se toma de otra operación.
+Se admiten porcentajes medidos superiores a 100 %, cero y hasta seis decimales,
+siguiendo el formato existente de habilidades.
+
+Una persona aparece una sola vez para la operación, como actividad natural o
+habilidad adicional. Se puede cambiar su clasificación conservando el porcentaje,
+o quitarla para devolverla a la tabla central. Buscar u ocultar una fila no elimina
+la selección ni su eficiencia. Cada persona seleccionada debe tener porcentaje,
+incluso si su fila queda oculta por el buscador. Es posible crear la operación sin
+seleccionar personal cuando todavía no está definido.
+
+`POST /api/admin/operations` acepta `skills` con `OperarioId`, `EficienciaActual`
+y `EsNatural`. El servidor valida personal activo, porcentajes y duplicados; guarda
+la operación y sus habilidades en una sola transacción. Si alguna habilidad falla,
+revierte el alta completa. Cancelar el formulario no crea registros. Se reutilizan
+los perfiles existentes y sus habilidades previas se conservan. Las nuevas
+relaciones quedan en `HabilidadOperario` y se consultan desde el perfil de cada
+operario; los responsables por línea y el reparto diario siguen definiéndose en
+las órdenes. En celular las tablas se acomodan verticalmente y los botones de
+guardar y cancelar permanecen visibles.
+
+La autorización se comprueba en `PUT /api/admin/operations/:id/name`, en las
+actualizaciones del catálogo y en importaciones que cambien nombres existentes.
+El renombrado directo detecta cambios simultáneos mediante el nombre anterior.
+Los dos buscadores de esta pantalla permanecen visibles dentro de su sección al
+desplazarse y cuentan con **Ir arriba**, sin reiniciar filtros ni borradores.
+
+Al **Registrar estilo** se puede elegir **Copiar operaciones de otro estilo**.
+La copia crea el estilo y sus nuevas relaciones en una sola transacción; si algo
+falla, se revierte todo. Copia las relaciones activas con operaciones activas,
+conservando secuencia y ejecuciones por prenda. Cada ruta puede modificarse sin
+alterar la otra. Los nombres y SAM siguen compartidos en el catálogo, como corresponde
+a la edición global. No se duplican habilidades, eficiencias ni órdenes diarias.
+
+### Compromisos, cierre de órdenes e informe de las 19:10
+
+**Coordinador de área** sustituye al nombre visible Administrativos. Las cuentas y
+la clave interna `administrativos` se conservan para mantener sus accesos existentes.
+Este perfil y el Administrador pueden **Definir compromiso** en cada tarjeta de
+orden: el plazo termina a las 19:00 de la fecha elegida. Una orden sin compromiso
+queda identificada como pendiente de definir; no se inventa una fecha límite.
+
+**Concluir orden** requiere confirmación y fecha compromiso. Registra al responsable,
+la hora, la producción reportada por línea/módulo/operación y el estado **Concluida
+a tiempo** o **Concluida con retraso**. Las solicitudes duplicadas no crean varios
+cierres. Ingeniería y los líderes no pueden cerrar o desactivar órdenes. El
+desplegable **Órdenes concluidas y cierres registrados** permite revisar esos datos.
+Las órdenes inactivas anteriores sin cierre se muestran sin inventar quién o cuándo
+las concluyó. La confirmación del cierre corresponde al coordinador/administrador;
+las capturas ausentes quedan por verificar y no se convierten en producción cero.
+
+A las **19:10**, después de la ventana final de captura, el servidor genera un
+informe para el Administrador por jornada. Incluye las órdenes concluidas, concluidas
+con retraso, no concluidas cuyo compromiso venció, en proceso con compromiso futuro
+y pendientes de compromiso, con el detalle de producción reportada por línea y módulo.
+El informe es una captura del estado a esa hora y permanece en **Notificaciones →
+Resumen de fin de jornada**. Incluye también las órdenes terminadas durante el día
+aunque ya no queden órdenes activas. Se genera una sola vez y cada administrador
+marca sus lecturas por separado. Las primeras dos faltas de captura continúan
+notificándose al Coordinador de área y desde la tercera también al Administrador.
+
+La migración `012-shifts-and-order-closing.sql` añade calendarios, compromisos,
+cierres, informes y lecturas sin inventar horarios de comida ni modificar registros
+existentes. El servicio de alertas debe estar ejecutándose para generar los avisos.
+
+### Cantidad y responsables por operación
+
+El líder escribe el **total acumulado de prendas del día hasta ese corte**. Por
+ejemplo, si lleva 200 prendas en el primero y 350 en el segundo, registra 200 y 350;
+el segundo corte no suma nuevamente las 200. Un acumulado no puede ser menor que
+el de un corte anterior del mismo día. La captura no cambia la meta de la orden
+ni modifica las fórmulas de capacidad, eficiencia o análisis de cargas.
+
+Se puede guardar un avance parcial durante la ventana y corregirlo mientras esté
+abierta. **0** es un reporte válido; un campo vacío sigue pendiente. Las versiones
+impiden que dos ventanas sobrescriban una captura sin actualizar sus datos. Si una
+petición falla o la ventana termina durante el guardado, se revierte la transacción.
+
+Solo se muestran operaciones activas del estilo y catálogo, pertenecientes a órdenes
+activas y al módulo autorizado. Los responsables proceden de la asignación guardada
+de la orden o de la distribución habitual que ya utiliza SACOP; la pantalla indica
+su origen. No se guardan nuevas asignaciones de personal al consultar o capturar.
+Si hay varios operarios, se muestra su lista y se registra un único total por
+operación y corte. Cuando no existe un responsable definido, se indica expresamente.
+Cada reporte conserva los responsables que mostraba al guardarse.
+
+En celular, las operaciones se presentan como tarjetas con sus responsables y
+cantidad. El botón de guardado y el tiempo restante permanecen disponibles durante
+la captura. Administrador, Ingeniería y Coordinador de área pueden consultar los avances;
+la captura de cantidades corresponde al líder autorizado.
+
+### Alertas por falta de captura
+
+Al cerrar un corte, si falta reportar alguna operación del módulo, se genera **una
+alerta de ese corte para el líder**. Varias operaciones u órdenes sin reportar no
+se convierten en varias faltas del mismo corte.
+
+- **Primera y segunda falta del día:** recibe la alerta el Coordinador de área.
+- **Desde la tercera:** reciben la alerta el Coordinador de área y el Administrador.
+- La cuenta de faltas se reinicia cada día y se calcula por líder.
+- Repetir la revisión no duplica alertas. No se generan faltas por cortes que ya
+  habían cerrado antes de asignar el módulo al líder, ni por módulos sin operaciones
+  activas que reportar.
+
+Las notificaciones aparecen en la campana de la barra superior y en **Alertas de
+captura**, dentro de Avance de producción. Incluyen líder, módulo, corte y operaciones
+pendientes. Cada usuario puede marcar sus propias alertas como leídas; esto no cambia
+las lecturas de los demás destinatarios. Las alertas no reabren la ventana de captura.
+
+El Coordinador de área y el Administrador tienen un botón de volumen junto a la
+campana. **Activar sonido de notificaciones** habilita el audio y reproduce una
+prueba breve; también se habilita con la primera interacción en la página si no
+está silenciado. Una notificación nueva emite un tono corto de dos notas. El
+Administrador también lo recibe por informes nuevos de fin de jornada. Varias
+notificaciones recibidas juntas generan un solo sonido; actualizar, navegar o
+marcar avisos como leídos no repite sonidos anteriores.
+
+**Silenciar notificaciones** conserva esa preferencia por usuario en el navegador.
+Los identificadores ya conocidos se conservan localmente para evitar repeticiones
+al recargar; no se almacenan los contenidos de las alertas ni credenciales. Si el
+navegador impide el audio, el botón permite volver a habilitarlo y los avisos
+visuales siguen funcionando. El sondeo se mantiene mientras la página está abierta,
+incluida una pestaña oculta cuando el navegador permite ejecutarla en segundo plano.
+
+Con Node en ejecución, un servicio revisa los cortes cada **30 segundos** y también
+al iniciar el servidor; recupera los cortes vencidos del día en curso. La pantalla
+actualiza las notificaciones periódicamente. El cierre del servidor detiene la
+revisión y espera la tarea en curso antes de cerrar el pool SQL. Las notificaciones
+se entregan dentro de SACOP; no se envían correos ni mensajes externos.
+
+### API de seguimiento
+
+| Ruta | Uso |
+| --- | --- |
+| `GET /api/progress/meta` | Planes activos, fecha del servidor y módulos permitidos. |
+| `GET /api/progress/context?dayId=…&date=…&moduleId=…&lineId=…` | Cortes y operaciones de la línea y módulo autorizados. |
+| `POST /api/progress/captures` | Guardar acumulados, únicamente como líder y dentro de la ventana. |
+| `GET /api/progress/alerts?date=…` | Alertas visibles para Coordinador de área o Administrador. |
+| `POST /api/progress/alerts/read` | Marcar alertas autorizadas como leídas para la sesión actual. |
+| `GET /api/auth/users/:id/module` | Consultar la asignación de un líder, solo Administrador. |
+| `PUT /api/auth/users/:id/module` | Asignar o retirar el módulo, solo Administrador. |
+
+Las escrituras requieren sesión, JSON, origen permitido y `X-CSRF-Token`. El módulo,
+rol y autor se validan en el servidor; no se aceptan relojes ni identidades enviados
+por el cliente para eludir las restricciones. Las consultas SQL son parametrizadas.
+
 ## Flujo de uso
 
-1. **Inicio** abre **Órdenes**. Elegir la jornada; si todavía no existe, registrar
+1. Para Administrador, Ingeniería y Coordinador de área, **Inicio** abre **Órdenes**.
+   Líderes de línea ingresa directamente a la captura de producción de su módulo.
+   En Órdenes, elegir la jornada; si todavía no existe, registrar
    su fecha, nombre y minutos netos.
 2. Pulsar **Nueva orden**, elegir estilo, cantidad de prendas y línea de producción.
    Al crearla se abren sus operaciones en esa misma pantalla. Una cantidad distinta
@@ -424,7 +948,8 @@ inexistentes, 404; duplicados, 409; errores de SQL, 503 controlado.
 Los catálogos se desactivan; las habilidades tienen un retiro seguro específico.
 Los operarios sin registros de jornada o producción también pueden eliminarse
 desde su lista o perfil, con confirmación.
-No se ha añadido autenticación multiusuario.
+La versión 0.2 añade autenticación multiusuario. Las escrituras autenticadas también
+requieren el token CSRF de la sesión; ver la sección de usuarios e inicio de sesión.
 
 ## Administración y relaciones compartidas
 

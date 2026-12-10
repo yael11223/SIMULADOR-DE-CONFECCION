@@ -141,7 +141,7 @@ function build(input,records){
 }
 async function preview(value){const input=payload(value);return build(input,await admin.data());}
 function signatureValid(revision,signature){if(typeof revision!=='string'||typeof signature!=='string'||!(/^[a-f0-9]{64}$/.test(revision)&&/^[a-f0-9]{64}$/.test(signature)))return false;return timingSafeEqual(Buffer.from(signature,'hex'),createHmac('sha256',secret).update(revision).digest());}
-async function commit(value){
+async function commit(value,actor){
  object(value,['input','revision','signature','updateIds','confirmed']);if(value.confirmed!==true)throw failure('Confirma expresamente la importación validada.');
  const input=payload(value.input);if(!signatureValid(value.revision,value.signature))throw failure('La validación ya no es válida. Vuelve a validar el archivo.');
  if(!Array.isArray(value.updateIds)||value.updateIds.some(id=>typeof id!=='string')||new Set(value.updateIds).size!==value.updateIds.length)throw failure('Revisa las actualizaciones autorizadas.');
@@ -151,6 +151,7 @@ async function commit(value){
   if(plan.revision!==value.revision)throw Object.assign(new Error('Los catálogos cambiaron después de la validación. Vuelve a validar antes de importar.'),{status:409});
   if(plan.errors.length)throw failure('Corrige todos los errores antes de importar.');if(value.updateIds.some(id=>!plan.actions.some(a=>a.id===id&&a.status==='UPDATE_REVIEW')))throw failure('Una actualización seleccionada no pertenece a esta validación.');
   const selected=plan.actions.filter(a=>a.status==='INSERT'||a.status==='UPDATE_REVIEW'&&value.updateIds.includes(a.id));
+  if(actor&&!['admin','ingenieria'].includes(actor.role)&&selected.some(action=>action.entity==='operaciones'&&action.status==='UPDATE_REVIEW'&&Object.hasOwn(action.values,'Nombre')&&records.operaciones.find(row=>row.OperacionId===action.key?.OperacionId)?.Nombre!==action.values.Nombre))throw Object.assign(Error('Solo Ingeniería y Administrador pueden cambiar nombres de operaciones, también mediante importación.'),{status:403});
   const resolved=[];
   for(const action of selected.filter(a=>a.entity!=='operaciones-estilo')){
    const values=await resolvePending(action.values,scope);await catalogRepository.save(action.entity,values,action.key,scope);resolved.push(action);

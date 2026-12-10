@@ -4,5 +4,5 @@ module.exports = {
   metadata: (_req, res) => res.json({ data: service.metadata() }),
   list: wrap(async (req, res) => res.json({ data: await service.list(req.params.name) })),
   create: wrap(async (req, res) => res.status(201).json({ data: await service.save(req.params.name, req.body) })),
-  update: wrap(async (req, res) => res.json({ data: await service.save(req.params.name, req.body, true) })),
+  update: wrap(async (req, res) => res.json({ data: await service.save(req.params.name, req.body, true, req.auth.user) })),
 };

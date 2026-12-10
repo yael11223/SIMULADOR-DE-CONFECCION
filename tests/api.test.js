@@ -14,6 +14,7 @@ const dailyEngine = require('../src/services/daily-engine');
 const { fixture: dailyFixture } = require('./daily-fixtures.cjs');
 
 test('Las rutas conservan salud, sirven las pantallas y controlan los errores', async t => {
+  require('./auth-fixture.cjs').authorize(t);
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -21,9 +22,10 @@ test('Las rutas conservan salud, sirven las pantallas y controlan los errores', 
   await t.test('Salud y archivos estáticos funcionan sin abrir SQL', async t => {
     t.mock.method(database, 'getPool', async () => { throw Error('No se debe abrir SQL'); });
     const response = await fetch(base + '/api/health'); assert.deepEqual(await response.json(), { status: 'ok' });
-    for (const path of ['/', '/estilo.html', '/catalogos.html', '/css/app.css', '/js/detail.js', '/vendor/bootstrap/css/bootstrap.min.css']) assert.equal((await fetch(base + path)).status, 200);
+    for (const path of ['/', '/login.html', '/login/admin', '/login/administrativos', '/login/ingenieria', '/login/lideres-linea', '/estilo.html', '/catalogos.html', '/css/app.css', '/js/detail.js', '/vendor/bootstrap/css/bootstrap.min.css']) assert.equal((await fetch(base + path)).status, 200);
     assert.equal((await fetch(base + '/.env')).status, 404);
-    for(const route of ['/', '/index.html', '/dashboard.html', '/cargas-operarios.html']){const response=await fetch(base+route+'?dayId=1&orderId=2',{redirect:'manual'});assert.equal(response.status,302);assert.equal(response.headers.get('location'),'/ordenes.html?dayId=1&orderId=2');}
+    for(const route of ['/', '/index.html']){const response=await fetch(base+route,{redirect:'manual'});assert.equal(response.status,302);assert.equal(response.headers.get('location'),'/login.html');}
+    for(const route of ['/dashboard.html', '/cargas-operarios.html']){const response=await fetch(base+route+'?dayId=1&orderId=2',{redirect:'manual'});assert.equal(response.status,302);assert.equal(response.headers.get('location'),'/ordenes.html?dayId=1&orderId=2');}
   });
   await t.test('Los estilos consultan el repositorio y exponen solo sus operaciones naturales', async t => {
     const { snapshot } = fixture({ shared: true }); snapshot.skills.find(row => row.workerId === '2').natural = false;
@@ -119,12 +121,11 @@ test('Las rutas conservan salud, sirven las pantallas y controlan los errores', 
     const failure=await remove('4'),text=await failure.text();assert.equal(failure.status,503);assert.ok(!/secreto|privado/.test(text));
   });
   await t.test('Concluir una orden exige JSON y origen permitido y devuelve errores controlados sin modificar otros campos',async t=>{
-    const closed=[];t.mock.method(dailyRepository,'orderDay',async id=>id==='99'?null:'1');
-    t.mock.method(dailyRepository,'transaction',async(day,action)=>{assert.equal(day,'1');return action({memory:true});});
-    t.mock.method(dailyRepository,'concludeOrder',async(scope,day,id)=>{assert.ok(scope.memory);assert.equal(day,'1');closed.push(id);if(id==='4')throw Error('Password=secreto; Server=privado');return id==='3'?null:{id};});
+    const closed=[],f=require('./progress-fixture.cjs').fixture();f.install(t);f.snapshot.orders.push({...f.snapshot.orders[1],id:'4'});f.state.deadlines.set('2','2026-12-09');f.state.deadlines.set('4','2026-12-09');
+    const close=f.shiftMethods.closeOrder;t.mock.method(require('../src/repositories/shift.repository'),'closeOrder',async(...args)=>{closed.push(args[0]);if(args[0]==='4')throw Error('Password=secreto; Server=privado');return close(...args);});
     const route='/api/daily-orders/2/conclude';assert.equal((await fetch(base+route,{method:'POST',body:'{}'})).status,415);assert.equal((await post(route,{}, {Origin:'https://ajeno.invalid'})).status,403);assert.equal((await post('/api/daily-orders/invalido/conclude',{})).status,422);assert.equal((await post(route,{quantity:'1'})).status,422);assert.deepEqual(closed,[]);
     const response=await post(route,{});assert.equal(response.status,200);assert.equal((await response.json()).data.active,false);assert.equal((await post(route,{})).status,200);assert.equal((await post('/api/daily-orders/99/conclude',{})).status,404);assert.equal((await post('/api/daily-orders/3/conclude',{})).status,404);
-    const failed=await post('/api/daily-orders/4/conclude',{});assert.equal(failed.status,503);assert.ok(!/secreto|privado/.test(await failed.text()));assert.deepEqual(closed,['2','2','3','4']);
+    const failed=await post('/api/daily-orders/4/conclude',{});assert.equal(failed.status,503);assert.ok(!/secreto|privado/.test(await failed.text()));assert.deepEqual(closed,['2','4']);
   });
   await t.test('Los errores de SQL nunca exponen credenciales o detalles del servidor', async t => {
     t.mock.method(dailyService, 'calculate', async () => { throw Error('Password=secreto; Server=privado'); });

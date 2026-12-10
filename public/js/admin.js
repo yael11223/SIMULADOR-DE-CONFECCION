@@ -1,6 +1,6 @@
 (() => {
  const S=window.SACOP,U=S.ui,$=id=>document.getElementById(id),e=S.escape,n=S.number,q=new URLSearchParams(location.search),page=document.body.dataset.page;
- let data={},meta=[],detail=null,draft=[],selected=new Set(),pickerGrid=null,dirty=false,loading=false,currentStyleId=q.get('id')||'',styleRequest=0;
+ let data={},meta=[],detail=null,draft=[],removedStyleRows=new Map(),selected=new Set(),pickerGrid=null,dirty=false,loading=false,refreshPending=false,refreshReady=false,currentStyleId=q.get('id')||'',styleRequest=0,canRenameOperations=false;
  const entity={operations:'operaciones',workers:'operarios',styles:'estilos',modules:'modulos'}[page],name=worker=>[worker.Nombre,worker.ApellidoPaterno,worker.ApellidoMaterno].filter(Boolean).join(' '),key=(entity,row)=>meta.find(m=>m.key===entity).keys.map(k=>row[k]).join(':');
  const area=id=>data.areas?.find(a=>String(a.AreaId)===String(id))?.Nombre||'Sin módulo';
  const workerLineIds=id=>(data['operarios-lineas']||[]).filter(link=>link.Activa&&String(link.OperarioId)===String(id)).map(link=>String(link.ModuloId));
@@ -9,6 +9,26 @@
  const workerAreaNames=id=>(data.areas||[]).filter(row=>workerAreaIds(id).includes(String(row.AreaId))).map(row=>row.Nombre).join(', ')||'Sin módulo natural definido';
  const stat=(label,value,icon,note='')=>'<div class="stat-card"><div class="stat-icon"><i class="bi bi-'+icon+'"></i></div><div><strong>'+e(value)+'</strong><span>'+e(label)+'</span>'+(note?'<small>'+e(note)+'</small>':'')+'</div></div>';
  const action=async fn=>{S.message('');try{await fn();}catch(error){S.message(error.message);}};
+ function operationName(operation){return canRenameOperations&&page==='style'?'<button type="button" class="style-operation-name record-title mt-2" data-rename-operation="'+e(operation.OperacionId)+'" aria-label="Cambiar nombre de '+e(operation.Nombre)+'">'+e(operation.Nombre)+' <i class="bi bi-pencil" aria-hidden="true"></i></button>':'<strong class="record-title mt-2">'+e(operation?.Nombre)+'</strong>';}
+ function renameOperation(id,origin){
+  if(!canRenameOperations)return;const operation=data.operaciones.find(row=>String(row.OperacionId)===String(id));if(!operation)return;
+  const section=origin.closest('#style-rows')?'style-rows':'operation-picker';
+  U.modal({title:'Cambiar nombre de operación',submit:'Guardar nombre',body:'<p class="small muted">'+e(operation.Codigo)+'</p><label class="form-label" for="operation-new-name">Nombre de la operación</label><input id="operation-new-name" class="form-control" maxlength="200" value="'+e(operation.Nombre)+'" required><p class="note mt-3 mb-0">El nombre pertenece al catálogo compartido. Este cambio se reflejará en todos los estilos que utilizan esta operación.</p>',restoreFocus:()=>$(section).querySelector('[data-rename-operation="'+id+'"]')||$('style-search'),onSubmit:async node=>{
+   const result=await S.api('/api/admin/operations/'+id+'/name',{method:'PUT',body:JSON.stringify({name:node.querySelector('#operation-new-name').value,previousName:operation.Nombre})});
+   operation.Nombre=result.name;for(const row of draft)if(String(row.OperacionId)===String(id))row.operation={...(row.operation||operation),Nombre:result.name};
+   styleRows();picker();S.changed();S.message('Nombre actualizado en el catálogo y en todos los estilos. Tus cambios pendientes en la ruta se conservaron.',false);
+  }});
+ }
+ function operationModule(operation){return canRenameOperations&&page==='style'?'<button type="button" class="style-operation-module" data-operation-module="'+e(operation.OperacionId)+'" aria-label="Cambiar módulo de '+e(operation.Nombre)+'">'+e(area(operation.AreaId))+' <i class="bi bi-pencil" aria-hidden="true"></i></button>':e(area(operation?.AreaId));}
+ function changeOperationModule(id,origin){
+  if(!canRenameOperations)return;const operation=data.operaciones.find(row=>String(row.OperacionId)===String(id));if(!operation)return;
+  const section=origin.closest('#style-rows')?'style-rows':'operation-picker';
+  U.modal({title:'Cambiar módulo de la operación',submit:'Guardar módulo',body:'<p class="small muted">'+e(operation.Codigo)+' · '+e(operation.Nombre)+'</p><label class="form-label" for="operation-new-module">Módulo donde se realiza</label><select id="operation-new-module" class="form-select" required>'+options(data.areas.filter(row=>row.Activo),'AreaId',row=>row.Nombre,operation.AreaId,'Seleccionar módulo…')+'</select><p class="note mt-3 mb-0">El módulo pertenece al catálogo compartido. Este cambio se reflejará en todos los estilos que utilizan esta operación. Las habilidades del personal se conservarán.</p>',restoreFocus:()=>$(section).querySelector('[data-operation-module="'+id+'"]')||$('style-search'),onSubmit:async node=>{
+   const result=await S.api('/api/admin/operations/'+id+'/module',{method:'PUT',body:JSON.stringify({moduleId:node.querySelector('#operation-new-module').value,previousModuleId:operation.AreaId??null})});
+   Object.assign(operation,result.operation);for(const row of draft)if(String(row.OperacionId)===String(id))row.operation={...(row.operation||operation),...result.operation};
+   styleRows();picker();S.changed();S.message('Módulo actualizado en el catálogo y en todos los estilos. Tus cambios pendientes en la ruta se conservaron.',false);
+  }});
+ }
  const searchable=(row,query)=>S.normalize(Object.values(row).filter(v=>typeof v!=='object').join(' ')).includes(S.normalize(query));
  function options(rows,id,label,value='',empty='Seleccionar…'){return '<option value="">'+e(empty)+'</option>'+rows.map(row=>'<option value="'+e(row[id])+'" '+(String(row[id])===String(value)?'selected':'')+'>'+e(label(row))+'</option>').join('');}
  function filterAreas(){for(const id of ['area-filter','style-area-filter'])if($(id)){const value=$(id).value;$(id).innerHTML=options(data.areas,'AreaId',r=>r.Nombre,value,'Todos los módulos');}if($('module-filter')){$('module-filter').innerHTML=options(data.modulos,'ModuloId',r=>r.Nombre,'','Todas las líneas');}}
@@ -48,11 +68,46 @@
  }
  function editable(entity,field){return !field.readOnly&&!(entity==='operaciones'&&field.name==='ModuloId'||entity==='modulos'&&field.name==='AreaId'||entity==='operarios'&&['AreaId','ModuloId'].includes(field.name));}
  function edit(entity,row=null){
-  const schema=meta.find(m=>m.key===entity);U.modal({title:(row?'Editar ':'Registrar ')+schema.label.toLowerCase(),body:(row?'<p class="small muted">ID: '+e(key(entity,row))+'</p>':'')+formFields(entity,row)+(entity==='operarios'?'<p class="note mt-3">Después de guardar, usa Asignar líneas para seleccionar una o ambas. Los módulos se obtienen de sus actividades naturales.</p>':''),onSubmit:async node=>{
-   const values={};for(const field of schema.fields.filter(f=>editable(entity,f))){const control=node.querySelector('#edit-'+field.name);values[field.name]=field.type==='boolean'?control.checked:control.value||null;}
+  const createFromStyle=page==='style'&&entity==='operaciones'&&!row;if(createFromStyle&&(!canRenameOperations||!detail))return;
+  const createWithPersonnel=entity==='operaciones'&&!row&&canRenameOperations;
+  const editWithPersonnel=entity==='operaciones'&&Boolean(row)&&canRenameOperations,withPersonnel=createWithPersonnel||editWithPersonnel;
+  let personnel=null,codePreview=null;const initialValues={},previousModuleId=row?.AreaId??null,currentSkills=editWithPersonnel?data.habilidades.filter(skill=>String(skill.OperacionId)===String(row.OperacionId)).map(skill=>({...skill})):[],previousOperation=editWithPersonnel?Object.fromEntries(meta.find(item=>item.key==='operaciones').fields.map(field=>[field.name,row[field.name]??null])):null,initialSkills=editWithPersonnel?S.operationPersonnel.signature(currentSkills):null;
+  const schema=meta.find(m=>m.key===entity),node=U.modal({title:(row?'Editar ':'Registrar ')+schema.label.toLowerCase(),body:(row?'<p class="small muted">ID: '+e(key(entity,row))+'</p>':'')+formFields(entity,row)+(entity==='operarios'?'<p class="note mt-3">Después de guardar, usa Asignar líneas para seleccionar una o ambas. Los módulos se obtienen de sus actividades naturales.</p>':'')+(entity==='estilos'&&!row?'<div class="mt-3"><label class="form-label" for="copy-style-from">Copiar operaciones de otro estilo (opcional)</label><select id="copy-style-from" class="form-select">'+options(data.estilos.filter(style=>style.Activo),'EstiloId',style=>style.Codigo+' · '+style.Nombre,'','Crear sin copiar operaciones')+'</select><p class="form-text mt-2">Se copiarán las operaciones activas, su secuencia y ejecuciones por prenda. La nueva ruta será independiente; los nombres y SAM seguirán perteneciendo al catálogo compartido.</p></div>':''),onSubmit:async node=>{
+   const values={};for(const field of schema.fields.filter(f=>editable(entity,f))){if(row&&entity==='operaciones'&&field.name==='Nombre'&&!canRenameOperations)continue;const control=node.querySelector('#edit-'+field.name),value=field.type==='boolean'?control.checked:control.value||null;if(row&&entity==='operaciones'&&value===initialValues[field.name])continue;values[field.name]=value;}
+   if(!row&&entity==='operaciones')delete values.Codigo;
+   if(row&&entity==='operaciones'&&!Object.keys(values).length&&!editWithPersonnel){S.message('No hay cambios en la operación.',false);return;}
+   if(createWithPersonnel){
+    const result=await S.api('/api/admin/operations',{method:'POST',body:JSON.stringify({values,skills:personnel.skills()})}),operation=result.operation;
+    if(createFromStyle){
+     data.habilidades.push(...result.skills);data.operaciones.push(operation);draft.push({OperacionId:operation.OperacionId,Secuencia:draft.reduce((max,step)=>Math.max(max,Number(step.Secuencia)),0)+1,EjecucionesPorPrenda:1,Activo:true,operation});
+     dirty=true;styleRows();picker();S.changed();S.message('Operación '+operation.Codigo+' creada con '+result.skills.length+' habilidades registradas y añadida a la ruta pendiente. Pulsa Guardar ruta del estilo para guardar su relación.',false);
+    }else{await load();S.changed();S.message('Operación '+operation.Codigo+' creada con '+result.skills.length+' habilidades registradas. El módulo y el personal ya están vinculados en el catálogo compartido.',false);}
+    return;
+   }
+   if(editWithPersonnel){
+    const skills=personnel.skills(),changed=S.operationPersonnel.signature(skills)!==initialSkills;
+    if(!Object.keys(values).length&&!changed){S.message('No hay cambios en la operación.',false);return;}
+    const payload={key:{OperacionId:row.OperacionId},values,previous:{operation:previousOperation,skills:currentSkills}};if(changed)payload.skills=skills;
+    await S.api('/api/catalogs/operaciones',{method:'PUT',body:JSON.stringify(payload)});await load();S.changed();S.message('Operación actualizada. El catálogo, el módulo y las habilidades comparten los cambios en todo el sistema.',false);return;
+   }
    const payload={values};if(row)payload.key=Object.fromEntries(schema.keys.map(k=>[k,row[k]]));
-   await S.api('/api/catalogs/'+entity,{method:row?'PUT':'POST',body:JSON.stringify(payload)});await load();S.changed();S.message('Registro guardado. Los selectores usan el catálogo actualizado.',false);
-  }});
+   if(row&&entity==='operaciones'&&Object.hasOwn(values,'AreaId'))payload.previousModuleId=previousModuleId;
+   const sourceStyleId=node.querySelector('#copy-style-from')?.value;
+   const copied=sourceStyleId?await S.api('/api/admin/styles/copy',{method:'POST',body:JSON.stringify({values,sourceStyleId})}):null;
+   if(!copied)await S.api('/api/catalogs/'+entity,{method:row?'PUT':'POST',body:JSON.stringify(payload)});await load();S.changed();S.message(copied?'Estilo creado con '+copied.copied+' operaciones copiadas. Su ruta es independiente del estilo de origen.':'Registro guardado. Los selectores usan el catálogo actualizado.',false);
+   if(copied){const link=document.createElement('a');link.href='/estilo-operaciones.html?id='+encodeURIComponent(copied.id);link.className='btn btn-sm btn-outline-primary ms-2';link.textContent='Editar operaciones copiadas';$('feedback').append(link);}
+  },onClose:()=>codePreview?.destroy()});
+  if(row&&entity==='operaciones')for(const field of schema.fields.filter(f=>editable(entity,f))){const control=node.querySelector('#edit-'+field.name);initialValues[field.name]=field.type==='boolean'?control.checked:control.value||null;}
+  if(!row&&entity==='operaciones')codePreview=S.operationCode.bind({code:node.querySelector('#edit-Codigo'),name:node.querySelector('#edit-Nombre'),module:node.querySelector('#edit-AreaId')});
+  if(row&&entity==='operaciones'&&!canRenameOperations)node.querySelector('#edit-Nombre').disabled=true;
+  if(withPersonnel){
+   node.classList.add('operation-create-dialog');
+   node.querySelector('#modal-title').textContent=editWithPersonnel?'Editar operación':createFromStyle?'Crear operación para este estilo':'Crear operación';node.querySelector('#modal-submit').textContent=editWithPersonnel?'Guardar cambios':'Crear operación';
+   const module=node.querySelector('#edit-AreaId');module.required=!editWithPersonnel;module.options[0].textContent=editWithPersonnel?'Sin asignar':'Seleccionar módulo…';node.querySelector('label[for="edit-AreaId"]').textContent=editWithPersonnel?'Módulo de producción':'Módulo de producción (obligatorio)';
+   const active=node.querySelector('#edit-Activo');if(createWithPersonnel){active.checked=true;active.closest('label').hidden=true;}
+   const note=document.createElement('p');note.className='note mt-3 mb-0';note.textContent=editWithPersonnel?'Los cambios se reflejarán en el catálogo compartido, los perfiles del personal y todos los estilos que utilizan esta operación. Se conservará el ID de la operación. Al retirar una habilidad se conservarán sus referencias históricas.':createFromStyle?'Se creará en el catálogo compartido y se añadirá a los cambios pendientes de este estilo. Después pulsa Guardar ruta del estilo. Si todavía no tienes el SAM, déjalo vacío; quedará pendiente.':'Se guardarán juntos la operación, su módulo y las habilidades seleccionadas. La información estará disponible en los perfiles del personal y al añadir esta operación a un estilo. Si todavía no tienes el SAM, déjalo vacío; quedará pendiente.';node.querySelector('.modal-body').append(note);
+   const host=document.createElement('div');node.querySelector('.modal-body').append(host);personnel=S.operationPersonnel.mount(host,data.operarios,currentSkills);
+  }
  }
  function toggle(row){const next=!row.Activo;U.confirm(next?'Activar registro':'Desactivar registro',next?'El registro volverá a estar disponible para nuevas selecciones.':'Se conservarán el registro y sus relaciones históricas. Los análisis nuevos señalarán los datos inactivos.',async()=>{await S.api('/api/catalogs/'+entity,{method:'PUT',body:JSON.stringify({key:Object.fromEntries(meta.find(m=>m.key===entity).keys.map(k=>[k,row[k]])),values:{Activo:next}})});await load();S.changed();S.message('Estado actualizado.',false);});}
  function removeWorker(row){
@@ -69,7 +124,7 @@
  function picker(){
   let rows=data.operaciones.filter(op=>op.Activo&&searchable(op,$('operation-search').value)&&(!$('area-filter').value||String(op.AreaId)===$('area-filter').value));
   const used=new Set((page==='worker'?detail.skills:draft).map(s=>Number(s.OperacionId)));rows=rows.filter(op=>!used.has(op.OperacionId));
-   U.grid('operation-picker',{columns:[{label:'Seleccionar',render:op=>'<input class="form-check-input" type="checkbox" data-pick="'+e(op.OperacionId)+'" aria-label="Seleccionar '+e(op.Nombre)+'" '+(selected.has(op.OperacionId)?'checked':'')+' '+(page==='style'&&!detail?'disabled':'')+'>'},{label:'Código / operación',render:op=>'<span class="record-code">'+e(op.Codigo)+'</span><strong class="record-title mt-2">'+e(op.Nombre)+'</strong><span class="record-subtitle">'+e(op.Descripcion||'Sin descripción')+'</span>'},{label:'SAM por pieza',number:true,render:op=>n(op.SAMPorPieza,8)},{label:'Módulo',render:op=>e(area(op.AreaId))}],rows,caption:'Operaciones del catálogo SQL'});
+   U.grid('operation-picker',{columns:[{label:'Seleccionar',render:op=>'<input class="form-check-input" type="checkbox" data-pick="'+e(op.OperacionId)+'" aria-label="Seleccionar '+e(op.Nombre)+'" '+(selected.has(op.OperacionId)?'checked':'')+' '+(page==='style'&&!detail?'disabled':'')+'>'},{label:'Código / operación',render:op=>'<span class="record-code">'+e(op.Codigo)+'</span>'+operationName(op)+'<span class="record-subtitle">'+e(op.Descripcion||'Sin descripción')+'</span>'},{label:'SAM por pieza',number:true,render:op=>n(op.SAMPorPieza,8)},{label:'Módulo',render:op=>operationModule(op)}],rows,caption:'Operaciones del catálogo SQL'});
   $('selected-count').textContent=selected.size+' seleccionadas';
  }
  function skillsModal(ids){
@@ -79,14 +134,24 @@
    await S.api('/api/admin/workers/'+detail.worker.OperarioId+'/skills',{method:'PUT',body:JSON.stringify({skills})});selected.clear();await load();S.changed();S.message('Habilidades guardadas con sus eficiencias individuales.',false);
   }});
  }
- function styleRows(){
+ function styleStats(){
+  if(!detail)return;
+  $('admin-stats').innerHTML=stat('Operaciones activas',n(draft.length,0),'list-ol')+stat('SAM acumulado / prenda',dirty?'Pendiente':n(detail.summary.metrics.totalSam,8),'stopwatch','Incluye ejecuciones por prenda')+stat('SAM pendientes',n(draft.filter(row=>row.operation?.SAMPorPieza==null).length,0),'exclamation-circle')+stat('Módulos en la ruta',n(new Set(draft.filter(row=>row.Activo).map(row=>row.operation?.AreaId).filter(Boolean)).size,0),'diagram-3');
+ }
+ function removeStyleOperation(id){
+  const index=draft.findIndex(row=>String(row.OperacionId)===String(id));if(index<0)return;
+  const[row]=draft.splice(index,1);removedStyleRows.set(Number(row.OperacionId),row);selected.delete(Number(row.OperacionId));dirty=true;styleRows(true);picker();
+  S.message('Operación quitada de la ruta pendiente. Pulsa Guardar ruta del estilo para confirmar el cambio.',false);
+ }
+ function styleRows(preservePage=true){
+  styleStats();
   const rows=draft.filter(r=>searchable(r.operation||{},$('style-search').value)&&(!$('style-area-filter').value||String(r.operation?.AreaId)===$('style-area-filter').value));
-  U.grid('style-rows',{columns:[{label:'Ordenar',render:r=>'<div class="d-flex gap-1"><button type="button" class="icon-button" data-move="'+e(r.OperacionId)+'" data-direction="-1" aria-label="Subir operación"><i class="bi bi-arrow-up"></i></button><button type="button" class="icon-button" data-move="'+e(r.OperacionId)+'" data-direction="1" aria-label="Bajar operación"><i class="bi bi-arrow-down"></i></button></div>'},{label:'Secuencia',render:r=>'<input class="form-control" type="number" min="1" step="1" data-sequence="'+e(r.OperacionId)+'" aria-label="Secuencia de '+e(r.operation?.Nombre)+'" value="'+e(r.Secuencia)+'" style="width:85px">'},{label:'Operación',render:r=>'<span class="record-code">'+e(r.operation?.Codigo)+'</span><strong class="record-title mt-2">'+e(r.operation?.Nombre)+'</strong>'},{label:'Módulo',render:r=>e(area(r.operation?.AreaId))},{label:'SAM por pieza',number:true,render:r=>n(r.operation?.SAMPorPieza,8)},{label:'Ejecuciones / prenda',render:r=>'<input class="form-control" type="number" min="1" step="1" data-repeat="'+e(r.OperacionId)+'" aria-label="Ejecuciones de '+e(r.operation?.Nombre)+'" value="'+e(r.EjecucionesPorPrenda)+'" style="width:90px">'},{label:'Activa',render:r=>'<input class="form-check-input" type="checkbox" data-step-active="'+e(r.OperacionId)+'" aria-label="Activar relación de '+e(r.operation?.Nombre)+'" '+(r.Activo?'checked':'')+'>'}],rows,caption:'Secuencia del estilo'});
+  U.grid('style-rows',{columns:[{label:'Acciones',render:r=>'<div class="d-flex gap-1"><button type="button" class="icon-button" data-move="'+e(r.OperacionId)+'" data-direction="-1" aria-label="Subir operación"><i class="bi bi-arrow-up"></i></button><button type="button" class="icon-button" data-move="'+e(r.OperacionId)+'" data-direction="1" aria-label="Bajar operación"><i class="bi bi-arrow-down"></i></button></div><button type="button" class="btn btn-sm btn-outline-danger mt-2" data-remove-style-operation="'+e(r.OperacionId)+'" aria-label="Quitar del estilo: '+e(r.operation?.Nombre)+'"><i class="bi bi-x-lg me-1" aria-hidden="true"></i>Quitar del estilo</button>'},{label:'Secuencia',render:r=>'<input class="form-control" type="number" min="1" step="1" data-sequence="'+e(r.OperacionId)+'" aria-label="Secuencia de '+e(r.operation?.Nombre)+'" value="'+e(r.Secuencia)+'" style="width:85px">'},{label:'Operación',render:r=>'<span class="record-code">'+e(r.operation?.Codigo)+'</span>'+operationName(r.operation)},{label:'Módulo',render:r=>operationModule(r.operation)},{label:'SAM por pieza',number:true,render:r=>n(r.operation?.SAMPorPieza,8)},{label:'Ejecuciones / prenda',render:r=>'<input class="form-control" type="number" min="1" step="1" data-repeat="'+e(r.OperacionId)+'" aria-label="Ejecuciones de '+e(r.operation?.Nombre)+'" value="'+e(r.EjecucionesPorPrenda)+'" style="width:90px">'},{label:'En el estilo',render:r=>'<input class="form-check-input" type="checkbox" data-step-active="'+e(r.OperacionId)+'" aria-label="Incluir en el estilo: '+e(r.operation?.Nombre)+'" '+(r.Activo?'checked':'')+'>'}],rows,caption:'Secuencia del estilo',preservePage:preservePage===true});
   $('draft-state').textContent=dirty?'Cambios pendientes · guarda para actualizar el SAM acumulado':'Ruta guardada';
  }
  async function loadSelectedStyle(){
-  const request=++styleRequest,id=currentStyleId;detail=null;draft=[];selected.clear();dirty=false;
-  for(const control of ['save-style','add-style-operations','style-search','style-area-filter'])$(control).disabled=true;
+  const request=++styleRequest,id=currentStyleId;detail=null;draft=[];removedStyleRows.clear();selected.clear();dirty=false;
+  for(const control of ['save-style','new-style-operation','add-style-operations','style-search','style-area-filter'])$(control).disabled=true;
   const available=data.estilos.filter(row=>row.Activo||String(row.EstiloId)===id);
   if(!available.some(row=>String(row.EstiloId)===id))currentStyleId='';
   if(!currentStyleId&&available.length===1)currentStyleId=String(available[0].EstiloId);
@@ -102,11 +167,11 @@
   $('style-profile').textContent='Consultando operaciones del estilo…';
   const result=await S.api('/api/admin/styles/'+currentStyleId+'/operations');
   if(request!==styleRequest||String(result.style.EstiloId)!==currentStyleId)return;
-  detail=result;draft=detail.rows.map(row=>({...row}));$('page-title').textContent=detail.style.Codigo+' · '+detail.style.Nombre;
+  detail=result;draft=detail.rows.filter(row=>row.Activo).map(row=>({...row}));$('page-title').textContent=detail.style.Codigo+' · '+detail.style.Nombre;
   $('style-profile').textContent=detail.style.Descripcion||'Ruta de fabricación vinculada por identificadores al catálogo de operaciones.';
-  $('admin-stats').innerHTML=stat('Operaciones activas',n(detail.summary.operationCount,0),'list-ol')+stat('SAM acumulado / prenda',n(detail.summary.metrics.totalSam,8),'stopwatch','Incluye ejecuciones por prenda')+stat('SAM pendientes',n(detail.summary.missingSam,0),'exclamation-circle')+stat('Módulos en la ruta',n(new Set(draft.filter(row=>row.Activo).map(row=>row.operation?.AreaId).filter(Boolean)).size,0),'diagram-3');
-  for(const control of ['save-style','add-style-operations','style-search','style-area-filter'])$(control).disabled=false;
-  styleRows();picker();const url=new URL(location.href);url.searchParams.set('id',currentStyleId);history.replaceState(null,'',url);
+  styleStats();
+  for(const control of ['save-style','new-style-operation','add-style-operations','style-search','style-area-filter'])$(control).disabled=false;
+  styleRows(false);picker();const url=new URL(location.href);url.searchParams.set('id',currentStyleId);history.replaceState(null,'',url);
  }
  function chooseStyle(id){
   const change=async()=>{currentStyleId=id;await loadSelectedStyle();};
@@ -163,8 +228,8 @@
   const dialog=U.modal({title:'Consulta de línea',submit:'Cerrar',body:'<label for="module-day" class="form-label">Consultar jornada y disponibilidad</label><div class="d-flex gap-2 mb-3"><select id="module-day" class="form-select">'+options(days,'id',d=>d.date+' · '+d.name,'','Todas las jornadas')+'</select><a id="module-availability" class="btn btn-outline-primary" href="/ordenes.html">Disponibilidad</a></div><div id="module-details">'+show(value)+'</div>',onSubmit:async()=>{}});
   dialog.querySelector('#module-day').addEventListener('change',()=>action(async()=>{const dayId=dialog.querySelector('#module-day').value;dialog.querySelector('#module-details').innerHTML=show(await S.api('/api/admin/modules/'+id+(dayId?'?dayId='+dayId:'')));dialog.querySelector('#module-availability').href=dayId?'/jornada.html?id='+dayId:'/ordenes.html';}));
  }
- async function load(){
-  data=await S.api('/api/admin/data');if(!meta.length)meta=await S.api('/api/catalogs/meta');
+ async function load(records=null){
+  data=records||await S.api('/api/admin/data');if(!meta.length)meta=await S.api('/api/catalogs/meta');
   if(entity){filterAreas();if(page==='operations'&&$('standard-minutes').value)data.operaciones=await S.api('/api/admin/operations?minutes='+encodeURIComponent($('standard-minutes').value));render();}
   else if(page==='worker'){
    detail=await S.api('/api/admin/workers/'+q.get('id'));$('page-title').textContent=name(detail.worker);
@@ -190,14 +255,40 @@
    $('skills-list').addEventListener('click',event=>{const button=event.target.closest('[data-edit-skill],[data-remove-skill]');if(!button)return;if(button.dataset.editSkill)skillsModal([Number(button.dataset.editSkill)]);else U.confirm('Retirar habilidad','Se quitará la relación si no tiene uso histórico. Si existen asignaciones o resultados, se desactivará. La operación seguirá en el catálogo.',async()=>{const result=await S.api('/api/admin/workers/'+detail.worker.OperarioId+'/skills/'+button.dataset.removeSkill,{method:'DELETE',body:'{}'});await load();S.changed();S.message(result.message,false);});});
   }else{
    $('style-select').addEventListener('change',()=>chooseStyle($('style-select').value));
+   $('new-style-operation').addEventListener('click',()=>edit('operaciones'));
    $('style-search').addEventListener('input',styleRows);$('style-area-filter').addEventListener('change',styleRows);
-   $('add-style-operations').addEventListener('click',()=>{if(!detail){S.message('Selecciona un estilo antes de añadir operaciones.');return;}if(!selected.size){S.message('Selecciona operaciones del catálogo.');return;}const added=selected.size;let sequence=draft.reduce((max,r)=>Math.max(max,Number(r.Secuencia)),0);for(const id of selected)draft.push({OperacionId:id,Secuencia:++sequence,EjecucionesPorPrenda:1,Activo:true,operation:data.operaciones.find(o=>o.OperacionId===id)});selected.clear();dirty=true;styleRows();picker();S.message(added+' operaciones añadidas a la ruta. Pulsa Guardar ruta del estilo para guardarlas.',false);});
-   $('style-rows').addEventListener('change',event=>{const c=event.target,id=c.dataset.sequence||c.dataset.repeat||c.dataset.stepActive;if(!id)return;const row=draft.find(r=>String(r.OperacionId)===id);if(c.dataset.sequence)row.Secuencia=c.value;else if(c.dataset.repeat)row.EjecucionesPorPrenda=c.value;else row.Activo=c.checked;dirty=true;$('draft-state').textContent='Cambios pendientes · guarda para actualizar el SAM acumulado';});
-   $('style-rows').addEventListener('click',event=>{const button=event.target.closest('[data-move]');if(!button)return;const index=draft.findIndex(r=>String(r.OperacionId)===button.dataset.move),next=index+Number(button.dataset.direction);if(next<0||next>=draft.length)return;[draft[index],draft[next]]=[draft[next],draft[index]];draft.forEach((r,i)=>r.Secuencia=i+1);dirty=true;styleRows();});
-   $('save-style').addEventListener('click',()=>action(async()=>{const button=$('save-style');if(button.disabled)return;button.disabled=true;try{await S.api('/api/admin/styles/'+detail.style.EstiloId+'/operations',{method:'PUT',body:JSON.stringify({operations:draft.map(r=>({OperacionId:r.OperacionId,Secuencia:r.Secuencia,EjecucionesPorPrenda:r.EjecucionesPorPrenda,Activo:r.Activo}))})});await load();S.changed();S.message('Ruta y repeticiones guardadas. El SAM acumulado proviene del catálogo.',false);}finally{button.disabled=false;}}));
+   $('add-style-operations').addEventListener('click',()=>{if(!detail){S.message('Selecciona un estilo antes de añadir operaciones.');return;}if(!selected.size){S.message('Selecciona operaciones del catálogo.');return;}const added=selected.size;let sequence=draft.reduce((max,r)=>Math.max(max,Number(r.Secuencia)),0);for(const id of selected){const previous=removedStyleRows.get(id)||detail.rows.find(row=>row.OperacionId===id);draft.push({...previous,OperacionId:id,Secuencia:++sequence,EjecucionesPorPrenda:previous?.EjecucionesPorPrenda??1,Activo:true,operation:data.operaciones.find(o=>o.OperacionId===id)});removedStyleRows.delete(id);}selected.clear();dirty=true;styleRows();picker();S.message(added+' operaciones añadidas a la ruta. Pulsa Guardar ruta del estilo para guardarlas.',false);});
+   $('style-rows').addEventListener('change',event=>{const c=event.target,id=c.dataset.sequence||c.dataset.repeat||c.dataset.stepActive;if(!id)return;const row=draft.find(r=>String(r.OperacionId)===id);if(c.dataset.sequence)row.Secuencia=c.value;else if(c.dataset.repeat)row.EjecucionesPorPrenda=c.value;else{if(!c.checked)removeStyleOperation(id);return;}dirty=true;styleStats();$('draft-state').textContent='Cambios pendientes · guarda para actualizar el SAM acumulado';});
+   $('style-rows').addEventListener('click',event=>{const remove=event.target.closest('[data-remove-style-operation]');if(remove){removeStyleOperation(remove.dataset.removeStyleOperation);return;}const button=event.target.closest('[data-move]');if(!button)return;const index=draft.findIndex(r=>String(r.OperacionId)===button.dataset.move),next=index+Number(button.dataset.direction);if(next<0||next>=draft.length)return;[draft[index],draft[next]]=[draft[next],draft[index]];draft.forEach((r,i)=>r.Secuencia=i+1);dirty=true;styleRows();});
+   $('save-style').addEventListener('click',()=>action(async()=>{const button=$('save-style');if(button.disabled)return;button.disabled=true;try{await S.api('/api/admin/styles/'+detail.style.EstiloId+'/operations',{method:'PUT',body:JSON.stringify({operations:draft.map(r=>({OperacionId:r.OperacionId,Secuencia:r.Secuencia,EjecucionesPorPrenda:r.EjecucionesPorPrenda,Activo:r.Activo})),removedOperationIds:[...removedStyleRows.keys()].filter(id=>detail.rows.some(row=>row.OperacionId===id&&row.Activo))})});await load();S.changed();S.message('Ruta y repeticiones guardadas. El SAM acumulado proviene del catálogo.',false);}finally{button.disabled=false;}}));
    window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
   }
  }
- window.addEventListener('sacop-data-changed',event=>{if(loading||event.detail?.local||document.querySelector('dialog[open]'))return;loading=true;const preserve=detail&&(page==='style'&&(dirty||selected.size>0)||page==='worker'&&selected.size>0);const refresh=preserve?async()=>{data=await S.api('/api/admin/data');for(const row of draft)row.operation=data.operaciones.find(op=>op.OperacionId===row.OperacionId)||row.operation;picker();if(page==='style')styleRows();}:load;action(refresh).finally(()=>loading=false);});
- S.ready=action(async()=>{await load();if(page==='workers'&&q.get('deleted')==='1')S.message('Operario eliminado.',false);});
+ async function refreshFromOutside(){
+  if(!refreshPending||!refreshReady||loading||document.querySelector('dialog[open]'))return;
+  refreshPending=false;loading=true;
+  try{
+   const id=currentStyleId,request=styleRequest;
+   const [records,freshStyle]=await Promise.all([S.api('/api/admin/data'),page==='style'&&id?S.api('/api/admin/styles/'+id+'/operations'):null]);
+   if(document.querySelector('dialog[open]')||page==='style'&&(id!==currentStyleId||request!==styleRequest)){refreshPending=true;return;}
+   data=records;
+   if(page==='style'&&detail&&freshStyle){
+    if(!dirty&&!selected.size){draft=freshStyle.rows.filter(row=>row.Activo).map(row=>({...row}));removedStyleRows.clear();}
+    for(const row of draft)row.operation=data.operaciones.find(op=>op.OperacionId===row.OperacionId)||row.operation;
+    detail=freshStyle;$('page-title').textContent=detail.style.Codigo+' · '+detail.style.Nombre;$('style-profile').textContent=detail.style.Descripcion||'Ruta de fabricación vinculada por identificadores al catálogo de operaciones.';
+    $('style-select').innerHTML=options(data.estilos.filter(row=>row.Activo||String(row.EstiloId)===currentStyleId),'EstiloId',row=>row.Codigo+' · '+row.Nombre,currentStyleId,'Seleccionar estilo…');filterAreas();styleRows();picker();
+   }else if(page==='worker'&&detail&&selected.size){
+    for(const skill of detail.skills)skill.operation=data.operaciones.find(op=>op.OperacionId===skill.OperacionId)||skill.operation;renderSkills();picker();
+   }else await load(records);
+  }catch(error){S.message(error.message);}
+  finally{loading=false;if(refreshPending)queueMicrotask(refreshFromOutside);}
+ }
+ window.addEventListener('sacop-data-changed',event=>{if(event.detail?.local)return;refreshPending=true;refreshFromOutside();});
+ window.addEventListener('sacop-modal-closed',()=>queueMicrotask(refreshFromOutside));
+ if(page==='style'){
+  document.querySelector('main').classList.add('style-editor-page');$('page-title').tabIndex=-1;
+  for(const id of ['style-search','operation-search']){const toolbar=$(id).closest('.toolbar');toolbar.classList.add('style-editor-toolbar');toolbar.parentElement.classList.add('style-editor-card');const button=document.createElement('button');button.type='button';button.className='btn btn-sm btn-outline-secondary style-editor-top';button.innerHTML='<i class="bi bi-arrow-up me-1" aria-hidden="true"></i>Ir arriba';button.addEventListener('click',()=>{const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;window.scrollTo({top:0,behavior:reduced?'instant':'smooth'});$('page-title').focus({preventScroll:true});});toolbar.append(button);}
+  document.querySelector('main').addEventListener('click',event=>{const button=event.target.closest('[data-rename-operation],[data-operation-module]');if(!button)return;if(button.dataset.renameOperation)renameOperation(button.dataset.renameOperation,button);else changeOperationModule(button.dataset.operationModule,button);});
+ }
+ S.ready=action(async()=>{const session=await S.sessionReady;canRenameOperations=['admin','ingenieria'].includes(session.user.role);if(page==='style')$('new-style-operation').hidden=!canRenameOperations;await load();refreshReady=true;refreshFromOutside();if(page==='workers'&&q.get('deleted')==='1')S.message('Operario eliminado.',false);});
 })();

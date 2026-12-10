@@ -1,6 +1,6 @@
 (() => {
   const S = window.SACOP, select = document.getElementById('catalog-kind'), form = document.getElementById('catalog-form');
-  let metadata = [], records = {}, entity = 'estilos', editing = null, busy = false;
+  let metadata = [], records = {}, entity = 'estilos', editing = null, busy = false, initialValues = {}, codePreview = null;
   const schema = () => metadata.find(item => item.key === entity);
   function label(reference, value) {
     const definition = metadata.find(item => item.key === reference), row = records[reference]?.find(item => String(item[definition.keys[0]]) === String(value));
@@ -8,6 +8,7 @@
     return definition.labelFields.map(name => { const field = definition.fields.find(item => item.name === name); return field?.reference ? label(field.reference, row[name]) : row[name]; }).filter(Boolean).join(' · ');
   }
   function fields() {
+    codePreview?.destroy();codePreview=null;
     const definition = schema();
     document.getElementById('form-title').textContent = editing ? 'Editar registro' : 'Nuevo registro';
     document.getElementById('catalog-fields').innerHTML = definition.fields.filter(field => !field.readOnly).map(field => {
@@ -19,6 +20,8 @@
       const control = field.reference ? `<select class="form-select" id="${id}" name="${field.name}"${required}${disabled}><option value="">${field.nullable ? 'Sin asignar' : 'Seleccionar…'}</option>${options}</select>` : `<input class="form-control" id="${id}" name="${field.name}" type="${['int', 'decimal'].includes(field.type) ? 'number' : 'text'}" value="${S.escape(value)}"${field.type === 'int' ? ' min="1" step="1"' : field.type === 'decimal' ? ' min="' + (field.zero ? '0' : '0.00000001') + '" step="any"' : ' maxlength="' + field.max + '"'}${required}>`;
       return `<div class="mb-3"><label class="form-label" for="${id}">${S.escape(field.label)}</label>${control}</div>`;
     }).join('');
+    initialValues=Object.fromEntries(definition.fields.filter(field=>!field.readOnly).map(field=>{const control=form.elements.namedItem(field.name);return[field.name,field.type==='boolean'?control.checked:control.value===''?null:control.value];}));
+    if(entity==='operaciones'&&!editing)codePreview=S.operationCode.bind({code:document.getElementById('field-Codigo'),name:document.getElementById('field-Nombre'),module:document.getElementById('field-AreaId')});
   }
   function list() {
     const definition = schema(), query = S.normalize(document.getElementById('catalog-search').value);
@@ -39,8 +42,11 @@
   form.addEventListener('submit', async event => {
     event.preventDefault(); if (busy || !form.reportValidity()) return;
     const definition = schema(), values = {};
-    for (const field of definition.fields.filter(item => !item.readOnly)) { const control = form.elements.namedItem(field.name); values[field.name] = field.type === 'boolean' ? control.checked : control.value === '' ? null : control.value; }
+    for (const field of definition.fields.filter(item => !item.readOnly)) { const control = form.elements.namedItem(field.name),value=field.type === 'boolean' ? control.checked : control.value === '' ? null : control.value;if(editing&&entity==='operaciones'&&value===initialValues[field.name])continue;values[field.name]=value; }
+    if(entity==='operaciones'&&!editing)delete values.Codigo;
+    if(editing&&entity==='operaciones'&&!Object.keys(values).length){S.message('No hay cambios en la operación.',false);return;}
     const payload = { values }; if (editing) payload.key = Object.fromEntries(definition.keys.map(key => [key, editing[key]]));
+    if(editing&&entity==='operaciones'&&Object.hasOwn(values,'AreaId'))payload.previousModuleId=editing.AreaId??null;
     busy = true; document.getElementById('catalog-save').disabled = true;
     try { await S.api('/api/catalogs/' + entity, { method: editing ? 'PUT' : 'POST', body: JSON.stringify(payload) }); editing = null; await load(); S.changed?.(); S.message('Registro guardado en SACOP.', false); }
     catch (error) { S.message(error.message); }

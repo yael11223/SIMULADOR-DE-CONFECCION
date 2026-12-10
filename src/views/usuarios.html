@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Usuarios y accesos · SACOP</title>
+  <link rel="icon" type="image/png" href="/images/sacop-emblema.png">
+  <link rel="stylesheet" href="/vendor/bootstrap/css/bootstrap.min.css">
+  <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/admin.css">
+  <script defer src="/js/common.js"></script>
+  <script defer src="/js/ui.js"></script>
+  <script defer src="/js/users.js"></script>
+</head>
+<body data-page="users">
+  <a class="visually-hidden-focusable" href="#main">Saltar al contenido</a>
+  <header></header>
+  <main id="main" class="container-fluid">
+    <div class="page-heading">
+      <div>
+        <p class="eyebrow">Administración · Accesos</p>
+        <h1>Usuarios y accesos</h1>
+        <p class="page-subtitle mb-0">Crea y elimina las cuentas del equipo, y define el perfil desde el que podrán iniciar sesión.</p>
+      </div>
+      <button id="new-user" class="btn btn-primary" type="button"><i class="bi bi-person-plus me-2" aria-hidden="true"></i>Crear usuario</button>
+    </div>
+    <div id="feedback" role="status" hidden></div>
+    <div id="user-stats" class="admin-stats"></div>
+    <section class="card">
+      <div class="toolbar">
+        <div class="search-control"><i class="bi bi-search" aria-hidden="true"></i><input id="user-search" class="form-control" type="search" placeholder="Nombre o usuario" aria-label="Buscar usuarios"></div>
+        <select id="user-role-filter" class="form-select" aria-label="Filtrar por rol">
+          <option value="">Todos los roles</option>
+          <option value="admin">Administrador</option>
+          <option value="administrativos">Coordinador de área</option>
+          <option value="ingenieria">Ingeniería</option>
+          <option value="lideres-linea">Líderes de línea</option>
+        </select>
+      </div>
+      <div id="users-list"></div>
+    </section>
+    <p class="users-note"><i class="bi bi-shield-check" aria-hidden="true"></i>Las contraseñas no se muestran ni se pueden consultar. Cada cuenta ingresa únicamente desde el login de su rol.</p>
+    <footer>SACOP · Administración de usuarios</footer>
+  </main>
+</body>
+</html>

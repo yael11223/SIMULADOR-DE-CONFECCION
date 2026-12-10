@@ -1,0 +1,16 @@
+const router = require('express').Router();
+const controller = require('../controllers/progress.controller');
+const jsonWrite = require('../middlewares/json-write');
+const shift = require('../controllers/shift.controller');
+router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+router.get('/meta', controller.metadata);
+router.get('/context', controller.context);
+router.get('/overview', controller.overview);
+router.post('/captures', jsonWrite, controller.save);
+router.get('/alerts', controller.alerts);
+router.post('/alerts/read', jsonWrite, controller.readAlerts);
+router.get('/calendar', shift.calendar);
+router.put('/calendar', jsonWrite, shift.saveCalendar);
+router.get('/day-reports', shift.reports);
+router.post('/day-reports/:id/read', jsonWrite, shift.readReport);
+module.exports = router;

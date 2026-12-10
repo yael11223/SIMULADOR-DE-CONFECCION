@@ -19,7 +19,7 @@ async function page(t, filename, handler, search = '') {
   const dom = new JSDOM(fs.readFileSync(path.join(root, filename), 'utf8'), { url: 'http://localhost:3000/' + filename + search, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: console });
   t.after(() => dom.window.close()); const w = dom.window;
   w.addEventListener('error', event => errors.push(event.error?.message || event.message));
-  w.fetch = async (input, options = {}) => { const url = new URL(input, w.location.href); const body = options.body ? JSON.parse(options.body) : undefined; requests.push({ path: url.pathname, method: options.method || 'GET', body }); const result = await handler(url.pathname, options.method || 'GET', body); return result instanceof Response ? result : Response.json({ data: result }); };
+  w.fetch = async (input, options = {}) => { const url = new URL(input, w.location.href); const body = options.body ? JSON.parse(options.body) : undefined; requests.push({ path: url.pathname, method: options.method || 'GET', body }); if(url.pathname==='/api/auth/session')return Response.json({data:require('./auth-fixture.cjs').session()}); const result = await handler(url.pathname, options.method || 'GET', body); return result instanceof Response ? result : Response.json({ data: result }); };
   for (const script of w.document.querySelectorAll('script[src]')) w.eval(fs.readFileSync(path.join(root, script.getAttribute('src')), 'utf8'));
   await w.SACOP.ready; return { window: w, document: w.document, errors, requests };
 }
