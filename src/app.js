@@ -25,6 +25,7 @@ app.use('/api/imports', express.json({ limit: '4mb' }), require('./routes/import
 app.use(express.json({ limit: '1mb' }));
 app.use('/api/health', healthRoutes);
 app.use('/api/progress', require('./routes/progress.routes'));
+app.use('/api/notifications', require('./routes/notification.routes'));
 app.use('/api', catalogRoutes, productionRoutes, require('./routes/daily.routes'), require('./routes/admin.routes'));
 app.use('/vendor/bootstrap', express.static(path.join(__dirname, '../node_modules/bootstrap/dist')));
 app.use('/vendor/bootstrap-icons', express.static(path.join(__dirname, '../node_modules/bootstrap-icons/font')));

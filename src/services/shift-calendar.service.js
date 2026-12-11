@@ -4,6 +4,7 @@ const { big } = require('../validators/daily');
 const repository = require('../repositories/shift.repository');
 const progress = require('../repositories/progress.repository');
 const daily = require('../repositories/daily.repository');
+const external = require('../utils/external-preparations');
 const canManage = actor => ['admin', 'administrativos'].includes(actor?.role);
 const denied = () => Object.assign(Error('Solo el Coordinador de área y el Administrador pueden configurar la jornada.'), { status: 403 });
 function minute(value) {
@@ -33,23 +34,37 @@ function worked(date, instant, config, moduleId) {
   const overlap = (start, length) => Math.max(0, Math.min(end, start + length) - start);
   return String(end - 420 - overlap(minute(meal.time), 30) - overlap(minute(config.breakTime), 15));
 }
+function protection(usage, now) {
+  return usage.periods.filter(period => period.captures || period.alerts || clock.state(period, now) === 'ABIERTO').map(period => ({
+    number: period.number, opensAt: period.opensAt,
+    reason: period.captures ? 'Tiene capturas registradas' : period.alerts ? 'Tiene alertas registradas' : 'La ventana de captura está abierta'
+  }));
+}
 async function settings(input, actor) {
   object(input, ['dayId', 'date']); const dayId = big(input.dayId), date = validDate(input.date);
-  const modules = (await progress.modules()).filter(row => row.active), saved = await repository.calendar(dayId, date);
-  return { dayId, date, canManage: canManage(actor), modules, version: saved?.version || null, config: saved?.config || { breakTime: '', meals: modules.map(row => ({ moduleId: row.id, time: '' })), cuts: ['09:00', '11:00', '13:00', '15:00', '17:00', '19:00'] }, start: '07:00', end: '19:00', netMinutes: '675' };
+  const snapshot = await daily.snapshot(dayId);
+  if (!snapshot) throw Object.assign(Error('La jornada ya no existe.'), { status: 404 });
+  const modules = external.calendarModules(snapshot, await progress.modules()), saved = await repository.calendar(dayId, date), usage = await repository.calendarUsage(dayId, date);
+  const now = clock.now(), today = clock.today(now), protectedPeriods = protection(usage, now), hasSchedule = Boolean(saved || usage.periods.length);
+  const readOnlyReason = date < today ? 'Los horarios de días anteriores son de consulta.' : usage.reports ? 'La jornada ya tiene un resumen final registrado.' : '';
+  const deleteReason = readOnlyReason || (protectedPeriods.length ? 'Hay bihorarios con capturas, alertas o una ventana abierta. Su horario debe conservarse.' : '');
+  return { dayId, date, today, serverTime: now.toISOString(), canManage: canManage(actor), readOnlyReason, protectedPeriods,
+    hasSchedule, canDelete: canManage(actor) && hasSchedule && !deleteReason, deleteReason,
+    modules, version: saved?.version || null, config: saved?.config || { breakTime: '', meals: modules.map(row => ({ moduleId: row.id, time: '' })), cuts: ['09:00', '11:00', '13:00', '15:00', '17:00', '19:00'] }, start: '07:00', end: '19:00', netMinutes: '675' };
 }
 async function save(input, actor) {
   if (!canManage(actor)) throw denied(); const value = validate(input);
   if (value.date < clock.today(clock.now())) throw failure('No se pueden modificar horarios de días anteriores.');
   return progress.transaction(value.dayId, async scope => {
     const snapshot = await daily.snapshot(value.dayId, scope); if (!snapshot) throw Object.assign(Error('La jornada ya no existe.'), { status: 404 });
-    const modules = (await progress.modules(scope)).filter(row => row.active);
-    if (modules.length !== value.config.meals.length || modules.some(row => !value.config.meals.some(meal => meal.moduleId === row.id))) throw failure('Define el horario de comida de todos los módulos activos.');
+    const allModules = (await progress.modules(scope)).filter(row => row.active), modules = external.calendarModules(snapshot, allModules);
+    if (modules.some(row => !value.config.meals.some(meal => meal.moduleId === row.id)) || value.config.meals.some(meal => !allModules.some(row => row.id === meal.moduleId))) throw failure('Define el horario de comida de todos los módulos en uso, incluidas las Preparaciones externas de las órdenes activas.');
     const saved = await repository.calendar(value.dayId, value.date, scope);
     if ((saved?.version || null) !== value.version) throw Object.assign(Error('Otro usuario cambió el horario. Actualiza antes de guardar.'), { status: 409 });
-    const existing = await progress.periods(value.dayId, value.date, scope), proposed = periods(value.date, value.config);
-    for (const period of existing.filter(row => Date.parse(row.opensAt) <= clock.now().getTime())) {
-      if (proposed[period.number - 1]?.opensAt !== period.opensAt) throw Object.assign(Error('No puedes cambiar ni retirar un bihorario que ya abrió. Conserva sus horas o configura una fecha posterior.'), { status: 409 });
+    const usage = await repository.calendarUsage(value.dayId, value.date, scope), proposed = periods(value.date, value.config);
+    if (usage.reports) throw Object.assign(Error('La jornada ya tiene un resumen final. Su horario debe conservarse.'), { status: 409 });
+    for (const period of protection(usage, clock.now())) {
+      if (proposed[period.number - 1]?.opensAt !== period.opensAt) throw Object.assign(Error('No puedes cambiar la hora ni la numeración de un bihorario con capturas, alertas o una ventana abierta. Los demás cortes sin registros sí pueden corregirse.'), { status: 409 });
     }
     await repository.saveCalendar(value.dayId, value.date, value.config, actor.id, scope);
     await repository.replacePeriods(value.dayId, value.date, proposed, scope);
@@ -57,4 +72,20 @@ async function save(input, actor) {
     return { saved: true, netMinutes: '675' };
   });
 }
-module.exports = { canManage, minute, at, validate, periods, worked, settings, save };
+async function remove(input, actor) {
+  if (!canManage(actor)) throw denied();
+  object(input, ['dayId', 'date', 'version']); const dayId = big(input.dayId), date = validDate(input.date);
+  const version = input.version == null ? null : Number(integer(input.version));
+  if (date < clock.today(clock.now())) throw failure('Los horarios de días anteriores deben conservarse.');
+  return progress.transaction(dayId, async scope => {
+    if (!await daily.snapshot(dayId, scope)) throw Object.assign(Error('La jornada ya no existe.'), { status: 404 });
+    const saved = await repository.calendar(dayId, date, scope), usage = await repository.calendarUsage(dayId, date, scope);
+    if ((saved?.version || null) !== version) throw Object.assign(Error('Otro usuario cambió el horario. Actualiza antes de eliminarlo.'), { status: 409 });
+    if (!saved && !usage.periods.length) throw Object.assign(Error('No hay un horario publicado para esa fecha.'), { status: 404 });
+    if (usage.reports || protection(usage, clock.now()).length) throw Object.assign(Error('No puedes eliminar un horario con capturas, alertas, un resumen final o un bihorario abierto.'), { status: 409 });
+    try { await repository.deleteCalendar(dayId, date, scope); }
+    catch (error) { if (error.number === 547) throw Object.assign(Error('El horario tiene registros vinculados y debe conservarse.'), { status: 409 }); throw error; }
+    return { deleted: true, dayId, date, message: 'Horario eliminado. Las órdenes y sus asignaciones se conservaron. Publica un nuevo horario para habilitar las capturas.' };
+  });
+}
+module.exports = { canManage, minute, at, validate, periods, worked, settings, save, remove };

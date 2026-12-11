@@ -126,7 +126,7 @@
     $('capture-timer').dataset.state = state;
     $('capture-timer').textContent = state === 'ABIERTO' ? 'Cierra en ' + Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0') : state === 'PENDIENTE' ? 'Aún no abre' : 'Corte cerrado';
     $('capture-fields').disabled = busy || !canFill(); $('capture-save').hidden = !metadata?.canCapture;
-    for (const id of ['progress-day', 'progress-date', 'progress-module', 'progress-refresh', 'view-captures', 'view-alerts']) $(id).disabled = busy || id === 'progress-module' && metadata.canCapture;
+    for (const id of ['progress-day', 'progress-date', 'progress-module', 'progress-refresh', 'view-captures', 'view-alerts']) $(id).disabled = busy || id === 'progress-module' && metadata.canCapture && metadata.modules.length < 2;
     const currentDrafts = [...drafts.keys()].some(key => key.startsWith(draftPrefix()));
     $('capture-save').disabled = busy || !canFill() || !currentDrafts;
     $('capture-help').textContent = loading ? 'Cargando las operaciones de la línea…' : !metadata?.canCapture ? 'Vista de consulta. El líder del módulo registra las cantidades.' : canFill() ? S.lineName(data.lineName) + ' · Cierra en ' + Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0') + '. Guarda tu avance antes del cierre.' : state === 'PENDIENTE' ? 'La captura se habilitará a la hora indicada.' : currentDrafts ? 'El corte cerró. Hay cambios que no se guardaron en esta línea.' : 'La captura está cerrada. Las cantidades guardadas se conservan para consulta.';
@@ -141,7 +141,8 @@
       if (!metadata.days.length || !metadata.modules.length || !metadata.lines.length || !metadata.assigned) {
         data = null; renderLines(); renderSchedule(); $('progress-workspace').hidden = true; return;
       }
-      const params = new URLSearchParams({ dayId: $('progress-day').value, date: currentDate, moduleId: $('progress-module').value, lineId: selectedLine });
+      const params = new URLSearchParams({ dayId: $('progress-day').value, date: currentDate, moduleId: $('progress-module').value });
+      if (selectedLine) params.set('lineId', selectedLine);
       const result = await S.api('/api/progress/context?' + params);
       if (version !== generation) return;
       data = result; selectedLine = result.lineId; syncClock(data.serverTime);
@@ -202,11 +203,12 @@
         const result = await S.api('/api/progress/captures', { method: 'POST', body: JSON.stringify({ dayId: data.day.id, date: data.date, moduleId: data.moduleId, lineId: data.lineId, periodId: current.id, revision: data.revision, operations }) });
         for (const row of operations) drafts.delete(draftPrefix() + rowKey(row));
         data = result.context; syncClock(data.serverTime); render();
+        S.captureReminders?.refresh();
         S.message('Avance guardado en ' + S.lineName(data.lineName) + '. ' + period().reported + ' de ' + data.operations.length + ' operaciones reportadas en este corte.', false);
       } finally { busy = false; tick(); }
     });
   });
-  for (const id of ['progress-day', 'progress-module']) $(id).addEventListener('change', () => switchContext(async () => { selected = null; await load(); }));
+  for (const id of ['progress-day', 'progress-module']) $(id).addEventListener('change', () => switchContext(async () => { selected = null; selectedLine = null; await load(); }));
   $('progress-date').addEventListener('change', () => {
     if (view === 'captures') { renderDate(); return; }
     switchContext(async () => { followToday = $('progress-date').value === currentDate; await load(); });
@@ -214,13 +216,24 @@
   $('progress-refresh').addEventListener('click', () => switchContext(() => action(async () => { S.message(''); await loadMetadata(); await load(); })));
   $('progress-calendar').addEventListener('click',()=>action(()=>S.shiftTools.openCalendar($('progress-day').value,currentDate)));
   window.addEventListener('sacop-shift-updated',()=>action(async()=>{await loadMetadata();await load();}));
+  window.addEventListener('sacop-open-capture',event=>{
+    const target=event.detail;if(!target||busy)return;
+    const show=()=>{$('progress-workspace').scrollIntoView({behavior:'smooth',block:'start'});};
+    if(data?.day.id===target.dayId&&data.moduleId===target.moduleId&&data.lineId===target.lineId&&selected===target.number){show();return;}
+    switchContext(async()=>{
+      await loadMetadata();
+      if(!metadata.days.some(row=>row.id===target.dayId)||!metadata.modules.some(row=>row.id===target.moduleId)||!metadata.lines.some(row=>row.id===target.lineId))throw Error('Tu asignación cambió. Actualiza los avisos antes de continuar.');
+      $('progress-day').value=target.dayId;$('progress-module').value=target.moduleId;selectedLine=target.lineId;selected=target.number;
+      await loadContext();show();
+    });
+  });
   $('view-captures').addEventListener('click', () => setView('captures')); $('view-alerts').addEventListener('click', () => setView('alerts'));
   $('alerts-read').addEventListener('click', () => action(async () => { const ids = alerts.filter(row => !row.seen).map(row => row.id); if (!ids.length) return; $('alerts-read').disabled = true; await S.api('/api/progress/alerts/read', { method: 'POST', body: JSON.stringify({ ids }) }); await loadAlerts(); window.dispatchEvent(new Event('sacop-alerts-updated')); }));
   $('progress-alerts').addEventListener('click', event => {
     const button = event.target.closest('[data-alert-details]'); if (!button) return;
     const row = alerts.find(row => row.id === button.dataset.alertDetails);
     S.ui.modal({ title: 'Operaciones sin reporte · ' + row.moduleName, readOnly: true,
-      body: '<p class="small muted">' + e(row.leaderName) + ' · ' + e(label({ number: row.periodNumber, final: row.final })) + ' · Falta ' + e(row.ordinal) + ' del día.</p><ul class="progress-alert-details">' + row.missing.map(item => '<li><strong>' + e(S.lineName(item.lineName || 'Línea sin especificar')) + ' · Orden #' + e(item.orderId) + ' · ' + e(item.styleCode) + '</strong>' + e(item.code) + ' · ' + e(item.name) + '</li>').join('') + '</ul>' });
+      body: '<p class="small muted">' + e(row.leaderName) + ' · ' + e(label({ number: row.periodNumber, final: row.final })) + ' · Falta ' + e(row.ordinal) + ' del día.</p><ul class="progress-alert-details">' + row.missing.map(item => '<li><strong>' + e(S.lineName(item.lineName || 'Línea sin especificar')) + ' · Orden #' + e(item.orderId) + ' · ' + e(item.styleCode) + (item.moduleName ? ' · ' + e(item.moduleName) : '') + '</strong>' + e(item.code) + ' · ' + e(item.name) + '</li>').join('') + '</ul>' });
   });
   async function loadMetadata() {
     const day = $('progress-day').value, module = $('progress-module').value;
@@ -236,7 +249,8 @@
     $('progress-day').value = metadata.days.some(row => row.id === (day || query.get('dayId'))) ? day || query.get('dayId') : metadata.days[0]?.id || '';
     $('progress-module').innerHTML = metadata.modules.map(row => '<option value="' + e(row.id) + '">' + e(row.name) + '</option>').join('');
     $('progress-module').value = metadata.modules.some(row => row.id === (module || query.get('moduleId'))) ? module || query.get('moduleId') : metadata.modules[0]?.id || '';
-    $('progress-module').disabled = metadata.canCapture;
+    $('progress-module').disabled = metadata.canCapture && metadata.modules.length < 2;
+    document.body.dataset.multipleModules = String(metadata.modules.length > 1);
     $('view-alerts').hidden = !metadata.receivesAlerts;
     $('progress-calendar').hidden=!metadata.canManageCalendar;$('progress-calendar').disabled=!metadata.days.length;
     const empty = !metadata.assigned ? 'Tu cuenta todavía no tiene un módulo a cargo. Solicita al administrador que lo asigne en Usuarios y accesos.' : !metadata.days.length ? 'No hay órdenes activas. Las capturas estarán disponibles cuando exista una orden de producción activa.' : !metadata.modules.length ? 'No hay módulos de producción activos.' : '';

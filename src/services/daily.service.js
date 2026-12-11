@@ -25,7 +25,31 @@ async function removeOrder(orderId){
   return{id:orderId,dayId,message:'Orden eliminada junto con su distribución. La jornada y los catálogos se conservaron.'};
  });
 }
-async function saveOrder(payload,orderId=null){const value=validator.order(payload);if(orderId)orderId=validator.big(orderId,'Orden diaria');return repository.transaction(value.dayId,async scope=>{const data=await snapshot(value.dayId,scope),previous=orderId?data.orders.find(order=>order.id===orderId):null;if(orderId&&!previous)throw missing();if(previous&&previous.styleId!==value.styleId)throw failure('Para cambiar de estilo registra otra orden diaria.');const style=await require('../repositories/production.repository').snapshot(value.styleId,scope);if(!style?.style.active)throw failure('Selecciona un estilo activo.');if(value.moduleIds.some(id=>!data.modules.some(module=>module.id===id&&module.active)))throw failure('Selecciona líneas activas.');if(previous){for(const route of data.routes.filter(row=>row.active&&row.orderId===orderId)){const assignments=data.assignments.filter(row=>row.active&&row.routeId===route.id);if(!value.moduleIds.includes(route.moduleId)&&assignments.length)throw failure('Actualiza explícitamente la distribución antes de retirar una línea con asignaciones.');const op=data.operations.find(op=>op.id===route.styleOperationId);if(op&&sum(assignments.filter(row=>row.units!=null).map(row=>R(row.units))).compare(R(value.quantity).mul(op.repeats))>0)throw failure('Reduce primero las unidades distribuidas antes de disminuir la orden diaria.');}}return repository.saveOrder(scope,value,orderId);});}
+async function saveOrder(payload,orderId=null,actor){
+ const value=validator.order(payload);if(orderId)orderId=validator.big(orderId,'Orden diaria');
+ if(!value.moduleIds.length)throw failure('Selecciona la línea de producción de la orden.');
+ return repository.transaction(value.dayId,async scope=>{
+  await repository.lockOrderRegistration(scope);
+  const data=await snapshot(value.dayId,scope),previous=orderId?data.orders.find(order=>order.id===orderId):null;
+  if(orderId&&!previous)throw missing();
+  if(previous&&previous.styleId!==value.styleId)throw failure('Para cambiar de estilo registra otra orden diaria.');
+  if(previous&&!previous.active&&value.active&&actor&&!['admin','administrativos'].includes(actor.role))throw Object.assign(Error('Solo el Administrador y el Coordinador de área pueden reactivar órdenes.'),{status:403});
+  const style=await require('../repositories/production.repository').snapshot(value.styleId,scope);
+  if(!style?.style.active)throw failure('Selecciona un estilo activo.');
+  if(value.moduleIds.some(id=>!data.modules.some(module=>module.id===id&&module.active)))throw failure('Selecciona líneas activas.');
+  if(value.active){
+   const occupied=(await repository.activeLineOrders(scope)).find(row=>row.orderId!==orderId&&value.moduleIds.includes(row.moduleId));
+   if(occupied)throw Object.assign(Error(occupied.lineName+' ya tiene la orden #'+occupied.orderId+' activa. Conclúyela antes de registrar otra orden en esa línea.'),{status:409});
+  }
+  if(previous)for(const route of data.routes.filter(row=>row.active&&row.orderId===orderId)){
+   const assignments=data.assignments.filter(row=>row.active&&row.routeId===route.id);
+   if(!value.moduleIds.includes(route.moduleId)&&assignments.length)throw failure('Actualiza explícitamente la distribución antes de retirar una línea con asignaciones.');
+   const op=data.operations.find(op=>op.id===route.styleOperationId);
+   if(op&&sum(assignments.filter(row=>row.units!=null).map(row=>R(row.units))).compare(R(value.quantity).mul(op.repeats))>0)throw failure('Reduce primero las unidades distribuidas antes de disminuir la orden diaria.');
+  }
+  return repository.saveOrder(scope,value,orderId);
+ });
+}
 async function orderDetails(orderId) {
  orderId=validator.big(orderId);const dayId=await repository.orderDay(orderId);if(!dayId)throw missing();
  const data=await snapshot(dayId),order=data.orders.find(row=>row.id===orderId),style=data.styles.find(row=>row.id===order.styleId);
@@ -54,4 +78,4 @@ async function budgets(dayId,payload){dayId=validator.big(dayId);const rows=vali
 async function authorizations(dayId,payload){dayId=validator.big(dayId);const rows=validator.authorizations(payload);return repository.transaction(dayId,async scope=>{const data=await snapshot(dayId,scope);if(rows.some(row=>!data.workers.some(worker=>worker.id===row.workerId)||!data.modules.some(module=>module.id===row.moduleId&&module.active)))throw failure('Revisa los operarios y líneas autorizados.');await repository.authorizations(scope,dayId,rows);return{saved:true};});}
 async function calculate(payload){const request=validator.analysis(payload);return repository.transaction(request.dayId,async scope=>{const data=await snapshot(request.dayId,scope),input={version:engine.VERSION,snapshot:data,request},hash=createHash('sha256').update(JSON.stringify(input)).digest('hex');const previous=await repository.existing(scope,hash);if(previous)return previous;const result=engine.analyze(data,request);return repository.saveAnalysis(scope,input,result,hash);});}
 async function stored(analysisId){const result=await repository.stored(validator.big(analysisId));if(!result)throw missing();return result;}
-module.exports={days:repository.days,day,saveDay,availability,saveOrder,concludeOrder,removeOrder,orderDetails,assignments,budgets,authorizations,calculate,stored,history:dayId=>repository.history(validator.big(dayId))};
+module.exports={days:repository.days,day,saveDay,availability,lineOccupancy:()=>repository.activeLineOrders(),saveOrder,concludeOrder,removeOrder,orderDetails,assignments,budgets,authorizations,calculate,stored,history:dayId=>repository.history(validator.big(dayId))};

@@ -22,7 +22,7 @@ async function days(scope) {
     ORDER BY j.JornadaId DESC;`)).recordset;
 }
 async function modules(scope) {
-  return (await (await request(scope)).query('SELECT CONVERT(varchar(20),AreaId) AS id,Nombre AS name,Activo AS active FROM dbo.AreaProduccion ORDER BY AreaId;')).recordset;
+  return (await (await request(scope)).query('SELECT CONVERT(varchar(20),AreaId) AS id,Nombre AS name,Activo AS active,EsPreparacionExterna AS [external] FROM dbo.AreaProduccion ORDER BY AreaId;')).recordset;
 }
 async function lines(scope) {
   return (await (await request(scope)).query('SELECT CONVERT(varchar(20),ModuloId) AS id,Nombre AS name,Activo AS active FROM dbo.Modulo WHERE Activo=1 ORDER BY ModuloId;')).recordset;

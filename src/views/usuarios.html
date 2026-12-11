@@ -9,8 +9,11 @@
   <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.css">
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/css/admin.css">
+  <link rel="stylesheet" href="/css/password-requirements.css">
+  <link rel="stylesheet" href="/css/users.css">
   <script defer src="/js/common.js"></script>
   <script defer src="/js/ui.js"></script>
+  <script defer src="/js/password-requirements.js"></script>
   <script defer src="/js/users.js"></script>
 </head>
 <body data-page="users">
@@ -21,7 +24,7 @@
       <div>
         <p class="eyebrow">Administración · Accesos</p>
         <h1>Usuarios y accesos</h1>
-        <p class="page-subtitle mb-0">Crea y elimina las cuentas del equipo, y define el perfil desde el que podrán iniciar sesión.</p>
+        <p class="page-subtitle mb-0">Administra las cuentas del equipo: edita sus datos, cambia contraseñas y controla quién puede iniciar sesión.</p>
       </div>
       <button id="new-user" class="btn btn-primary" type="button"><i class="bi bi-person-plus me-2" aria-hidden="true"></i>Crear usuario</button>
     </div>
@@ -37,10 +40,22 @@
           <option value="ingenieria">Ingeniería</option>
           <option value="lideres-linea">Líderes de línea</option>
         </select>
+        <select id="user-connection-filter" class="form-select" aria-label="Filtrar por conexión">
+          <option value="">Todas las conexiones</option>
+          <option value="online">En línea</option>
+          <option value="offline">Sin conexión</option>
+        </select>
+        <select id="user-status-filter" class="form-select" aria-label="Filtrar por estado de la cuenta">
+          <option value="">Todos los estados</option>
+          <option value="active">Cuentas activas</option>
+          <option value="inactive">Cuentas desactivadas</option>
+        </select>
+        <button id="refresh-users" class="btn btn-outline-secondary" type="button">Actualizar</button>
       </div>
+      <p id="user-presence-summary" class="small muted px-4 mb-3" role="status"></p>
       <div id="users-list"></div>
     </section>
-    <p class="users-note"><i class="bi bi-shield-check" aria-hidden="true"></i>Las contraseñas no se muestran ni se pueden consultar. Cada cuenta ingresa únicamente desde el login de su rol.</p>
+    <p class="users-note"><i class="bi bi-shield-check" aria-hidden="true"></i>Las contraseñas no se pueden consultar. Desactivar una cuenta suspende su acceso y conserva su historial; puedes reactivarla cuando lo necesites.</p>
     <footer>SACOP · Administración de usuarios</footer>
   </main>
 </body>

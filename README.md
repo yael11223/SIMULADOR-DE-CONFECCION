@@ -125,8 +125,10 @@ iniciar sesión desde el login de Administrador, aunque la contraseña sea corre
 2. Iniciar el servidor y abrir **http://localhost:3000/login/admin** desde la
    computadora donde se ejecuta SACOP. Usar el puerto configurado si es distinto.
 3. Cuando todavía no existen cuentas, aparece **Primera configuración**. Escribir
-   el nombre de la persona, su usuario y una contraseña de 15 a 128 caracteres,
-   y confirmarla. Se puede utilizar una frase. La contraseña no se solicita por chat.
+   el nombre de la persona, su usuario y una contraseña de 8 a 128 caracteres,
+   y confirmarla. Se puede utilizar una frase. La pantalla marca en tiempo real
+   qué requisitos se cumplen y habilita la creación cuando la contraseña es válida
+   y coincide con su confirmación. La contraseña no se solicita por chat.
 4. Pulsar **Crear cuenta de administrador**. La cuenta queda autenticada y se
    abre **Usuarios y accesos**. Esta configuración se deshabilita al existir una cuenta.
 
@@ -143,7 +145,38 @@ filtrar por rol y crear usuarios con nombre de persona, usuario, contraseña y r
 El nombre de usuario es único y no distingue mayúsculas. Se ofrecen los cuatro
 perfiles de la tabla anterior. Las contraseñas no aparecen en la lista ni en las API.
 El registro de usuarios está reservado al administrador, tanto en la pantalla como
-en las peticiones directas al servidor.
+en las peticiones directas al servidor. La columna **Conexión** muestra **En línea**
+o **Sin conexión**, con la última actividad de una sesión válida. Se puede filtrar
+por conexión y actualizar manualmente. La lista se consulta cada 30 segundos;
+las páginas abiertas confirman su sesión cada minuto mientras están visibles.
+Una cuenta deja de figurar en línea tras dos minutos sin solicitudes válidas,
+al cerrar sesión o al desactivarse. No se exponen tokens ni contraseñas.
+
+Cada cuenta incluye **Editar**, **Contraseña** y **Activar / Desactivar**:
+
+- **Editar** cambia el nombre, el usuario de acceso y el rol. Cambiar el usuario
+  o el rol cierra todas las sesiones de la cuenta; cambiar solo el nombre las conserva.
+- **Contraseña** establece una nueva clave de 8 a 128 caracteres, con confirmación
+  y requisitos visibles. No permite consultar la anterior. Al guardarla se revocan
+  todas las sesiones y la persona debe ingresar con la nueva contraseña.
+- **Desactivar** suspende el acceso inmediatamente y cierra sus sesiones.
+  **Activar** permite iniciar sesión de nuevo, sin recuperar sesiones anteriores.
+  Ambas acciones conservan las asignaciones y el historial de producción.
+- El filtro **Todos los estados** permite encontrar cuentas activas y desactivadas.
+
+Estas funciones están reservadas al Administrador y requieren CSRF también en las
+API: `PUT /api/auth/users/:id`, `PUT /api/auth/users/:id/password` y
+`PATCH /api/auth/users/:id/status`. No se puede desactivar ni cambiar el rol de
+la propia cuenta, ni dejar el sistema sin un administrador activo. Las operaciones
+se serializan con la eliminación de usuarios y vuelven a comprobar los permisos
+del administrador dentro de la transacción. Si cambia sus propias credenciales,
+el administrador vuelve al login.
+
+Una reactivación de líder conserva sus módulos y líneas, y retoma la responsabilidad
+de captura desde ese momento, sin generar faltas por cortes cerrados mientras
+estuvo desactivado. Los cambios de cuenta aprovechan las tablas existentes y sus
+fechas de última modificación; no requieren una nueva migración ni modifican
+contraseñas existentes hasta que el administrador confirme una nueva.
 
 Cada cuenta incluye **Eliminar**. La confirmación muestra la persona, el usuario
 y su rol. Al confirmar, la cuenta desaparece de la lista, se revocan todas sus
@@ -158,15 +191,28 @@ marca `EliminadoEnUTC` sin eliminar cuentas ni modificar sus accesos existentes.
 `DELETE /api/auth/users/:id` requiere sesión de Administrador, token CSRF y JSON
 del mismo origen. Las cuentas eliminadas no pueden volver a iniciar sesión.
 
-**Ingeniería** puede consultar y modificar las demás secciones: órdenes, operaciones,
-operarios y habilidades, estilos, módulos y líneas e integración de datos. Conserva
-las acciones de registro, edición, eliminación y análisis disponibles en esas
-secciones, con las validaciones existentes. **Usuarios y accesos** no aparece en su
+**Ingeniería** puede consultar las órdenes, editar órdenes activas y trabajar con
+operaciones, operarios y habilidades, estilos, módulos y líneas e integración de
+datos. No puede crear, eliminar ni reactivar órdenes: estas acciones corresponden
+al Administrador y al Coordinador de área. La creación y eliminación se bloquean
+también en las API, aunque se intente enviar una solicitud directa. **Usuarios y accesos** no aparece en su
 menú; el servidor impide abrir esa pantalla, consultar cuentas o crear usuarios.
 La plantilla de usuarios se sirve desde `src/views`, fuera de los archivos estáticos,
 para impedir su acceso mediante enlaces alternativos. El Coordinador de área recibe todas
 las alertas de captura. Líderes de línea ingresa a la captura del módulo asignado,
 sin permisos para gestionar cuentas o cambiar la planeación y los catálogos.
+
+Cada línea solo puede tener **una orden activa**, incluidas las órdenes de otras
+jornadas que todavía no concluyen. Al concluirla, queda disponible para la siguiente.
+Inicio identifica las líneas ocupadas y el servidor verifica la ocupación bajo un
+bloqueo de SQL Server para impedir registros simultáneos. Las órdenes existentes
+y su historial se conservan.
+
+En **Operarios y habilidades**, pulsa el nombre de una persona para abrir una
+consulta de sus **Operaciones naturales** y **Otras operaciones que sabe realizar**.
+Cada grupo muestra módulo y eficiencia; las habilidades inactivas se identifican
+como tales. La búsqueda no modifica registros y el enlace al perfil permite
+continuar con la administración de sus habilidades.
 
 La barra superior muestra el **nombre**, **rol** y la hora de Ciudad de México,
 actualizada cada segundo a partir de la hora del servidor. **Cerrar sesión** revoca
@@ -322,9 +368,21 @@ común. No pueden superponerse. La referencia de las gráficas descuenta los des
 de ese módulo; no convierte 675 minutos netos en una salida anticipada.
 
 Publicar el horario ajusta la jornada y las disponibilidades completas a 675
-minutos; conserva ausencias, jornadas parciales y asignaciones. Los bihorarios
-que ya abrieron deben conservar su hora. Los anteriores a esta actualización
-mantienen sus capturas e identidad hasta que se publique un horario compatible.
+minutos; conserva ausencias, jornadas parciales y asignaciones. Los cortes sin
+capturas ni alertas pueden corregirse o retirarse, aunque ya haya pasado su hora,
+si su ventana no está abierta. Los que tienen registros o están abiertos conservan
+su hora y numeración. La ventana indica el motivo de cada bloqueo y mantiene
+obligatorio el cierre de las 19:00. Los horarios de días anteriores y los que ya
+tienen un resumen final quedan disponibles para consulta.
+
+El Administrador y el Coordinador de área pueden usar **Eliminar horario** dentro
+de **Jornada y bihorarios**. Se pide confirmación con la fecha seleccionada y solo
+se retira su calendario y sus cortes si no hay capturas, alertas, resumen final
+ni una ventana abierta. Las órdenes, operarios, asignaciones y tiempos disponibles
+se conservan. `DELETE /api/progress/calendar` exige sesión, perfil autorizado,
+CSRF y la versión vigente. La revisión y la eliminación se ejecutan en la misma
+transacción que serializa las capturas; no hay eliminaciones en cascada de registros.
+
 Para un día nuevo sin horario publicado, la captura queda pendiente de configuración
 y no se generan faltas por ventanas que todavía no fueron habilitadas.
 
@@ -585,6 +643,46 @@ captura**, dentro de Avance de producción. Incluyen líder, módulo, corte y op
 pendientes. Cada usuario puede marcar sus propias alertas como leídas; esto no cambia
 las lecturas de los demás destinatarios. Las alertas no reabren la ventana de captura.
 
+Con **Captura de producción** abierta, el líder ve un aviso preventivo desde
+**10 minutos antes** de cada bihorario publicado. Incluye módulo, línea, hora de
+apertura y cierre, y una cuenta regresiva en minutos y segundos. El aviso ámbar
+cambia a verde al abrir la captura y ofrece **Ir a capturar** para seleccionar
+el plan, módulo, línea y bihorario correctos. Desaparece al completar las operaciones
+del corte correspondiente o al cerrarse su ventana de diez minutos.
+
+Los avisos consideran únicamente las operaciones de sus órdenes y estilos activos,
+incluidas las Preparaciones externas asignadas. Cada línea es independiente.
+Usan la hora del servidor en Ciudad de México y el horario publicado por el
+Coordinador de área; no crean ventanas con horarios supuestos. La consulta
+`GET /api/progress/reminders` exige una sesión de líder y devuelve solo su alcance.
+No modifica calendarios, análisis, capturas ni las alertas de incumplimiento.
+
+El horario se comprueba cada 30 segundos y al volver a la pestaña, y la cuenta
+regresiva avanza cada segundo. El aviso no cambia de vista ni modifica cantidades
+en edición. Si se solicita otra captura con cambios sin guardar, se mantiene la
+confirmación existente antes de descartarlos. Al guardar el corte, sus avisos se
+actualizan de inmediato.
+
+Al pulsar la campana se abre un **desplegable dentro de la pantalla actual**.
+Cuando no hay avisos muestra **No tienes notificaciones**. El Administrador y el
+Coordinador de área reciben también el nombre, perfil y hora de quienes inician
+sesión correctamente; no reciben avisos de su propio acceso ni de los latidos
+automáticos de sesión. Un aviso registra el inicio de sesión, no garantiza que
+esa persona continúe conectada; el estado actual se consulta en Usuarios y accesos.
+
+El contador indica los avisos **sin leer**: es verde cuando solo hay conexiones
+o avisos positivos y rojo si hay alguna alerta pendiente. Cada aviso conserva
+su color dentro del desplegable. Es posible marcar uno o todos como leídos;
+el contador se actualiza sin salir de la pantalla. **Ver alertas de producción**
+abre el detalle existente cuando se necesita consultar una incidencia.
+Los informes de cierre siguen siendo exclusivos del Administrador.
+
+La migración `016-access-notifications.sql`, incluida en `npm run db:migrate`,
+crea el almacenamiento de avisos de acceso con lectura por destinatario y fecha
+de última modificación. Los avisos se guardan junto con la sesión en una misma
+transacción, sin contraseñas ni tokens. La nueva API `/api/notifications` exige
+sesión, los perfiles autorizados y CSRF para marcar lecturas.
+
 El Coordinador de área y el Administrador tienen un botón de volumen junto a la
 campana. **Activar sonido de notificaciones** habilita el audio y reproduce una
 prueba breve; también se habilita con la primera interacción en la página si no
@@ -597,14 +695,37 @@ marcar avisos como leídos no repite sonidos anteriores.
 Los identificadores ya conocidos se conservan localmente para evitar repeticiones
 al recargar; no se almacenan los contenidos de las alertas ni credenciales. Si el
 navegador impide el audio, el botón permite volver a habilitarlo y los avisos
-visuales siguen funcionando. El sondeo se mantiene mientras la página está abierta,
-incluida una pestaña oculta cuando el navegador permite ejecutarla en segundo plano.
+visuales siguen funcionando. La campana se actualiza cada **30 segundos** mientras
+la pestaña está visible, al volver a ella y al abrir el desplegable.
 
 Con Node en ejecución, un servicio revisa los cortes cada **30 segundos** y también
 al iniciar el servidor; recupera los cortes vencidos del día en curso. La pantalla
 actualiza las notificaciones periódicamente. El cierre del servidor detiene la
 revisión y espera la tarea en curso antes de cerrar el pool SQL. Las notificaciones
 se entregan dentro de SACOP; no se envían correos ni mensajes externos.
+
+### Fecha de última modificación y documentación SQL
+
+La migración `014-last-modification-and-procedure-docs.sql`, incluida en
+`npm run db:migrate`, agrega **FechaUltimaModificacion** (`datetime2(3) NOT NULL`)
+a todas las tablas de usuario de SACOP, incluida `dbo.sysdiagrams` si existe.
+La fecha se asigna en UTC al insertar y un trigger `AFTER UPDATE` la renueva al
+modificar cada fila, también en actualizaciones de varias filas y claves compuestas.
+No es necesario enviar este campo desde las interfaces. La migración se puede
+repetir; los registros anteriores se inicializan con la fecha de su primera
+aplicación y no se reconstruyen fechas históricas que no estaban registradas.
+
+Los procedimientos actuales `sp_alterdiagram`, `sp_creatediagram`,
+`sp_dropdiagram`, `sp_helpdiagramdefinition`, `sp_helpdiagrams`,
+`sp_renamediagram` y `sp_upgraddiagrams` pertenecen al soporte de diagramas de
+Microsoft. Se documentan mediante las propiedades extendidas **MS_Description**,
+**AutorOriginal** y **AutorDocumentacion**; esta última indica
+**Yael Aldemar Lila Lara**. Sus definiciones y permisos se conservan. Estas
+propiedades se pueden consultar en SSMS, en las propiedades de cada procedimiento.
+No se crean procedimientos de negocio adicionales.
+
+Las consultas de renovación de sesión y cierre de órdenes usan `OUTPUT INTO`
+para conservar sus resultados al trabajar con los triggers de actualización.
 
 ### API de seguimiento
 
@@ -628,7 +749,10 @@ por el cliente para eludir las restricciones. Las consultas SQL son parametrizad
    Líderes de línea ingresa directamente a la captura de producción de su módulo.
    En Órdenes, elegir la jornada; si todavía no existe, registrar
    su fecha, nombre y minutos netos.
-2. Pulsar **Nueva orden**, elegir estilo, cantidad de prendas y línea de producción.
+2. Pulsar **Nueva orden** para abrir el formulario en una ventana. Elegir estilo,
+   cantidad de prendas y línea de producción, y confirmar con **Crear orden**.
+   **Cancelar**, la cruz o Escape cierran la ventana sin guardar. La edición usa
+   la misma ventana; los errores conservan los datos capturados dentro de ella.
    Al crearla se abren sus operaciones en esa misma pantalla. Una cantidad distinta
    para otra línea se registra como otra orden.
 3. Pulsar **Línea 1** o **Línea 2** en una tarjeta para desplegar las operaciones
@@ -1532,6 +1656,41 @@ Verificación de las gráficas con las órdenes reales de 1000 y 400 prendas:
 restantes gráficas señalan la distribución pendiente. Se revisó la selección de
 una persona y ambas líneas mediante DOM y solicitudes GET, sin usar la pantalla
 del usuario ni escribir asignaciones de prueba en la base.
+
+## Preparaciones externas
+
+La migración `015-external-preparations.sql` registra **Preparaciones externas**
+como módulo y clasifica allí las operaciones que todavía no tenían módulo.
+Conserva sus identificadores, SAM, estilos, habilidades y eficiencias. No asigna
+personas ni líderes automáticamente.
+
+En **Inicio**, el apartado **Preparaciones externas** aparece únicamente cuando
+una orden activa usa un estilo con operaciones activas de este módulo. Separa
+Línea 1 y Línea 2 y muestra la orden, el estilo, los operarios y el líder de captura.
+Las operaciones se administran desde ese apartado; sus cargas siguen incluidas
+en la jornada única del operario y en sus gráficas.
+
+1. Incluye las operaciones necesarias en la ruta del estilo y crea o activa su orden.
+2. En Inicio, selecciona la línea y pulsa **Asignar responsables**.
+3. Elige personas con habilidad y eficiencia registradas, distribuye sus unidades
+   y elige una cuenta activa de **Líderes de línea** para los bihorarios.
+4. Confirma con **Guardar responsables**. Esta acción guarda la asignación;
+   no crea un análisis. Los análisis siguen guardándose mediante su botón propio.
+
+Ingeniería, el Administrador y el Coordinador de área pueden administrar estas
+asignaciones. El líder conserva su módulo habitual y, al elegir Preparaciones
+externas en su pantalla de captura, recibe exclusivamente las operaciones,
+órdenes y líneas que se le asignaron. El permiso se retira al cambiar de líder,
+desactivar la cuenta, retirar la operación del estilo o concluir la orden.
+Las capturas anteriores conservan quién reportó y qué operarios estaban asignados.
+
+Se mantienen los acumulados diarios, los diez minutos de captura, la separación
+por línea, el avance por bihorario y las alertas existentes. No se generan faltas
+de cortes cerrados antes de asignar al líder. El Coordinador de área configura
+la comida de Preparaciones externas en **Jornada y bihorarios** cuando este
+módulo está en uso; sin esa comida, su meta temporal queda pendiente de cálculo.
+Si no hay cuentas activas de líderes, el Administrador debe crear una antes de
+seleccionar al responsable.
 
 ## Solución de problemas
 

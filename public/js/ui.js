@@ -31,11 +31,7 @@
   const tick=()=>{const now=new Date(Date.now()+(Number.isFinite(offset)?offset:0)),clock=document.getElementById('session-time');clock.dateTime=now.toISOString();clock.textContent=formatter.format(now);};
   tick();setInterval(tick,1000);
   if(['admin','administrativos'].includes(user.role)){
-   const bell=document.createElement('a');bell.className='session-alerts icon-button';bell.href='/avances.html?view=alerts';bell.setAttribute('aria-label','Alertas de captura');bell.title='Alertas de captura';bell.innerHTML='<i class="bi bi-bell" aria-hidden="true"></i><span class="session-alert-count" hidden></span>';
-   header.querySelector('.session-identity').before(bell);
-   const sound=notificationSound(user,bell);let refreshingAlerts=false,queuedAlerts=false;
-   const refreshAlerts=async()=>{if(refreshingAlerts){queuedAlerts=true;return;}refreshingAlerts=true;try{const results=await Promise.allSettled([S.api('/api/progress/alerts'),...(user.role==='admin'?[S.api('/api/progress/day-reports')]:[])]);if(results.every(row=>row.status==='rejected'))throw Error();const count=results.reduce((total,row)=>total+(row.status==='fulfilled'?Number(row.value?.unread)||0:0),0),badge=bell.querySelector('span'),captureUnread=results[0].status==='fulfilled'?Number(results[0].value?.unread)||0:0,dayNotice=results[1]?.status==='fulfilled'?results[1].value?.rows?.find(row=>!row.seen):null;bell.href='/avances.html?view=alerts'+(!captureUnread&&dayNotice?.date?'&date='+encodeURIComponent(dayNotice.date):'');badge.hidden=!count;badge.textContent=count>99?'99+':String(count);bell.setAttribute('aria-label',count?'Notificaciones de producción: '+count+' sin leer':'Notificaciones de producción');bell.title='Notificaciones de producción';bell.dataset.state='ready';sound.receive(results);}catch{bell.dataset.state='unavailable';bell.title='No fue posible actualizar las notificaciones de producción';}finally{refreshingAlerts=false;if(queuedAlerts){queuedAlerts=false;refreshAlerts();}}};
-   refreshAlerts();setInterval(refreshAlerts,30000);window.addEventListener('sacop-alerts-updated',refreshAlerts);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAlerts();});
+   notificationCenter(user);
   }
   document.getElementById('session-logout').addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{await S.api('/api/auth/logout',{method:'POST',body:'{}'});location.replace('/login/'+user.role);}catch(error){button.disabled=false;if(document.getElementById('feedback'))S.message(error.message);}});
   if(user.role==='admin'){
@@ -44,6 +40,98 @@
    sidebar.querySelector('nav').append(group);
   }
  }).catch(error=>{if(document.getElementById('feedback'))S.message(error.message);});
+ function notificationCenter(user){
+  const stylesheet=document.createElement('link');stylesheet.rel='stylesheet';stylesheet.href='/css/notifications.css';document.head.append(stylesheet);
+  const bell=document.createElement('button');bell.type='button';bell.className='session-alerts icon-button';bell.id='notification-bell';bell.title='Notificaciones';bell.setAttribute('aria-label','Notificaciones');bell.setAttribute('aria-expanded','false');bell.setAttribute('aria-controls','notifications-panel');
+  bell.innerHTML='<i class="bi bi-bell" aria-hidden="true"></i><span class="session-alert-count" hidden></span><span class="visually-hidden" data-notification-announcement role="status"></span>';
+  header.querySelector('.session-identity').before(bell);
+  const panel=document.createElement('section');panel.id='notifications-panel';panel.className='notification-panel';panel.hidden=true;panel.tabIndex=-1;panel.setAttribute('aria-labelledby','notifications-title');
+  panel.innerHTML='<div class="notification-heading"><div><h2 id="notifications-title">Notificaciones</h2><p data-notification-summary>Cargando avisos…</p></div><button type="button" class="icon-button" data-notification-refresh aria-label="Actualizar notificaciones" title="Actualizar"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button><button type="button" class="icon-button" data-notification-close aria-label="Cerrar notificaciones" title="Cerrar"><i class="bi bi-x-lg" aria-hidden="true"></i></button></div><div class="notification-legend"><span><i class="notification-dot positive" aria-hidden="true"></i>Conexiones y avisos positivos</span><span><i class="notification-dot critical" aria-hidden="true"></i>Alertas</span></div><div class="notification-actions"><button type="button" data-notification-read-all hidden><i class="bi bi-check2-all" aria-hidden="true"></i> Marcar todas como leídas</button></div><p class="notification-status" data-notification-status role="status">Cargando notificaciones…</p><div class="notification-scroll"><div class="notification-empty" data-notification-empty hidden><i class="bi bi-bell" aria-hidden="true"></i><strong>No tienes notificaciones</strong><p>Los nuevos avisos aparecerán aquí.</p></div><ul class="notification-list" data-notification-list></ul></div><a class="notification-footer" href="/avances.html?view=alerts">Ver alertas de producción <i class="bi bi-arrow-right" aria-hidden="true"></i></a>';
+  document.body.append(panel);
+  const sound=notificationSound(user,bell),feeds={},badge=bell.querySelector('.session-alert-count'),list=panel.querySelector('[data-notification-list]'),status=panel.querySelector('[data-notification-status]'),all=panel.querySelector('[data-notification-read-all]');
+  const formatter=new Intl.DateTimeFormat('es-MX',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Mexico_City'});
+  let opened=false,loaded=false,refreshing=false,queued=false,reading=false,closed=false,unavailable=[],errorMessage='',actionError='',signature='';
+  const rows=()=>Object.values(feeds).flatMap(feed=>feed.rows).sort((a,b)=>Number(a.seen)-Number(b.seen)||Date.parse(b.createdAt)-Date.parse(a.createdAt)||b.id.localeCompare(a.id)).slice(0,50);
+  const find=key=>Object.values(feeds).flatMap(feed=>feed.rows).find(row=>row.kind+':'+row.id===key);
+  function position(){
+   if(!opened)return;
+   panel.style.width='min(430px, calc(100vw - 24px))';
+   const rect=bell.getBoundingClientRect(),width=panel.getBoundingClientRect().width,top=Math.max(12,Math.min(rect.bottom+12,window.innerHeight-120));
+   panel.style.left=Math.max(12,Math.min(rect.right-width,document.documentElement.clientWidth-width-12))+'px';panel.style.top=top+'px';panel.style.maxHeight='calc(100dvh - '+(top+12)+'px)';
+  }
+  function render(){
+   const count=Object.values(feeds).reduce((sum,feed)=>sum+feed.unread,0),critical=Object.values(feeds).reduce((sum,feed)=>sum+feed.criticalUnread,0),notices=rows();
+   badge.hidden=!count;badge.textContent=count>99?'99+':String(count);bell.dataset.severity=count?(critical?'critical':'positive'):'none';
+   bell.setAttribute('aria-label',count?'Notificaciones: '+count+' sin leer'+(critical?', hay alertas pendientes':', avisos positivos'):'Notificaciones: sin avisos pendientes');
+   bell.querySelector('[data-notification-announcement]').textContent=count?count+' notificaciones sin leer':'';
+   bell.dataset.state=actionError||errorMessage||unavailable.length?'unavailable':'ready';
+   panel.querySelector('[data-notification-summary]').textContent=!loaded?(errorMessage?'Sin actualizar':'Cargando avisos…'):count?count+' sin leer':'Estás al día';
+   all.hidden=!count;all.disabled=reading;panel.querySelector('[data-notification-refresh]').disabled=refreshing||reading;
+   status.textContent=actionError||errorMessage||(unavailable.length?'Algunos avisos no pudieron actualizarse. Pulsa Actualizar para intentar de nuevo.':!loaded?'Cargando notificaciones…':'');status.hidden=!status.textContent;
+   panel.querySelector('[data-notification-empty]').hidden=!loaded||Boolean(notices.length)||Boolean(errorMessage)||Boolean(unavailable.length);
+   const next=JSON.stringify(notices);
+   if(next!==signature){
+    const focus=document.activeElement?.closest?.('[data-notification-key]'),focusKey=focus?.dataset.notificationKey,focusRead=focus?.hasAttribute('data-notification-read');
+    signature=next;
+    list.innerHTML=notices.map(row=>{
+     const key=row.kind+':'+row.id,date=new Date(row.createdAt),stamp=Number.isFinite(date.getTime())?formatter.format(date):'';
+     const content='<span class="notification-symbol" aria-hidden="true"><i class="bi '+(row.kind==='access'?'bi-person-check':row.kind==='reports'?'bi-clipboard-data':'bi-exclamation-triangle')+'"></i></span><span class="notification-copy"><strong>'+e(row.title)+'</strong><span>'+e(row.message)+'</span><time datetime="'+e(row.createdAt)+'">'+e(stamp)+' · '+(row.seen?'Leída':'Sin leer')+'</time></span>';
+     return '<li class="notification-item'+(row.seen?'':' unread')+'" data-severity="'+e(row.severity)+'">'+(row.href?'<a href="'+e(row.href)+'" class="notification-open" data-notification-key="'+e(key)+'">'+content+'</a>':'<button type="button" class="notification-open" data-notification-key="'+e(key)+'">'+content+'</button>')+(!row.seen?'<button type="button" class="notification-read" data-notification-read data-notification-key="'+e(key)+'" aria-label="Marcar como leída: '+e(row.title)+'" title="Marcar como leída"><i class="bi bi-check2" aria-hidden="true"></i></button>':'')+'</li>';
+    }).join('');
+    if(opened&&focusKey){const target=[...list.querySelectorAll('[data-notification-key]')].find(node=>node.dataset.notificationKey===focusKey&&node.hasAttribute('data-notification-read')===focusRead);(target||panel).focus({preventScroll:true});}
+   }
+   list.querySelectorAll('button').forEach(button=>{button.disabled=reading;});
+  }
+  async function refresh(){
+   if(closed)return;
+   if(refreshing||reading){queued=true;return;}
+   refreshing=true;render();
+   try{
+    const data=await S.api('/api/notifications');if(closed)return;
+    Object.assign(feeds,data.feeds);unavailable=data.unavailable||[];loaded=true;errorMessage='';
+    sound.receive(['captures','reports','access'].map(kind=>feeds[kind]&&!unavailable.includes(kind)?{status:'fulfilled',value:feeds[kind]}:{status:'rejected'}));
+   }catch{errorMessage='No fue posible actualizar tus notificaciones. Pulsa Actualizar para intentar de nuevo.';}
+   finally{refreshing=false;if(!closed){render();if(queued){queued=false;refresh();}}}
+  }
+  function show(value,restore=false){
+   opened=value;panel.hidden=!value;bell.setAttribute('aria-expanded',String(value));
+   if(value){position();panel.focus({preventScroll:true});refresh();}else if(restore)bell.focus({preventScroll:true});
+  }
+  async function mark(key=null){
+   if(reading)return false;
+   const row=key?find(key):null;if(key&&(!row||row.seen))return true;
+   reading=true;actionError='';render();
+   try{
+    const result=await S.api('/api/notifications/'+(key?'read':'read-all'),{method:'POST',body:JSON.stringify(key?{kind:row.kind,id:row.id}:{})});
+    for(const [kind,feed] of Object.entries(feeds))if(key||!result.unavailable?.includes(kind))for(const item of feed.rows)if(!item.seen&&(!key||item===row)){
+     item.seen=true;feed.unread=Math.max(0,feed.unread-1);const field=item.severity==='critical'?'criticalUnread':'positiveUnread';feed[field]=Math.max(0,feed[field]-1);
+    }
+    if(!key)for(const [kind,feed] of Object.entries(feeds))if(!result.unavailable?.includes(kind))feed.unread=feed.criticalUnread=feed.positiveUnread=0;
+    window.dispatchEvent(new Event('sacop-alerts-updated'));return true;
+   }catch(error){actionError=error.message||'No fue posible marcar la notificación. Intenta de nuevo.';return false;}
+   finally{reading=false;render();queued=false;refresh();}
+  }
+  bell.addEventListener('click',()=>show(!opened));
+  bell.addEventListener('keydown',event=>{if(event.key==='ArrowDown'){event.preventDefault();show(true);}});
+  panel.querySelector('[data-notification-close]').addEventListener('click',()=>show(false,true));
+  panel.querySelector('[data-notification-refresh]').addEventListener('click',()=>{actionError='';refresh();});
+  all.addEventListener('click',()=>mark());
+  list.addEventListener('click',async event=>{
+   const target=event.target.closest('[data-notification-key]');if(!target||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+   event.preventDefault();if(reading)return;
+   const row=find(target.dataset.notificationKey);if(!row)return;
+   const navigate=Boolean(row.href&&!target.hasAttribute('data-notification-read'));
+   if(await mark(target.dataset.notificationKey)&&navigate)location.assign(row.href);
+  });
+  const outside=event=>{if(opened&&!panel.contains(event.target)&&!bell.contains(event.target))show(false);};
+  const escape=event=>{if(opened&&event.key==='Escape'){event.preventDefault();show(false,true);}};
+  const visible=()=>{if(!document.hidden)refresh();};
+  document.addEventListener('pointerdown',outside);document.addEventListener('keydown',escape);document.addEventListener('visibilitychange',visible);
+  const resize=()=>{position();window.requestAnimationFrame?.(position);};
+  window.addEventListener('resize',resize);window.visualViewport?.addEventListener('resize',resize);window.addEventListener('sacop-alerts-updated',refresh);
+  const timer=setInterval(()=>{if(!document.hidden)refresh();},30000);refresh();
+  window.addEventListener('pagehide',()=>{closed=true;clearInterval(timer);document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);document.removeEventListener('visibilitychange',visible);window.removeEventListener('resize',resize);window.visualViewport?.removeEventListener('resize',resize);window.removeEventListener('sacop-alerts-updated',refresh);},{once:true});
+ }
  function notificationSound(user,bell){
   const Audio=window.AudioContext||window.webkitAudioContext,button=document.createElement('button');
   const preferenceKey='sacop-notification-sound:'+user.id,seenKey='sacop-notification-seen:'+user.id;
@@ -94,7 +182,7 @@
   function state(){
    try{
     const stored=JSON.parse(read(seenKey)||'null');
-    if(stored?.version===1)for(const feed of ['captures','reports'])if(/^\d+$/.test(stored[feed]?.maxId)){
+    if(stored?.version===1)for(const feed of ['captures','reports','access'])if(/^\d+$/.test(stored[feed]?.maxId)){
      const current=known[feed];if(!current||BigInt(stored[feed].maxId)>BigInt(current.maxId))known[feed]={maxId:stored[feed].maxId};
     }
    }catch{}
@@ -105,7 +193,7 @@
    const saved=state();let fresh=false;
    results.forEach((result,index)=>{
     if(result.status!=='fulfilled'||!Array.isArray(result.value?.rows))return;
-    const feed=index===0?'captures':'reports',previous=saved[feed],last=BigInt(previous?.maxId||'0');let max=last;
+    const feed=['captures','reports','access'][index],previous=saved[feed],last=BigInt(previous?.maxId||'0');let max=last;
     for(const row of result.value.rows){
      if(!/^\d+$/.test(String(row.id)))continue;
      const id=BigInt(row.id);if(id>max)max=id;

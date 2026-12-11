@@ -9,7 +9,7 @@
   const $ = id => document.getElementById(id), form = $('login-form'), fields = $('login-fields');
   const user = $('login-user'), password = $('login-password'), name = $('login-name'), confirm = $('login-confirm');
   const toggle = $('login-toggle-password'), feedback = $('login-feedback'), submit = $('login-submit');
-  let setup = false, busy = false;
+  let setup = false, busy = false, passwordRequirements;
 
   function notify(message) { feedback.hidden = !message; feedback.textContent = message; feedback.dataset.error = 'true'; if (message) feedback.focus(); }
   async function request(path, body) {
@@ -47,18 +47,19 @@
     event.preventDefault(); if (busy || !profile) return;
     feedback.hidden = true;
     fieldError(user, user.value.trim() ? '' : 'Escribe tu usuario.');
-    fieldError(password, password.value ? (setup && password.value.length < 15 ? 'Utiliza al menos 15 caracteres.' : '') : 'Escribe tu contraseña.');
+    fieldError(password, password.value ? (setup ? passwordRequirements.passwordMessage() : '') : 'Escribe tu contraseña.');
     if (setup) { fieldError(name, name.value.trim().length >= 3 ? '' : 'Escribe tu nombre completo.'); fieldError(confirm, confirm.value === password.value && confirm.value ? '' : 'Las contraseñas no coinciden.'); }
+    if (setup && !passwordRequirements.update()) { notify(passwordRequirements.message()); return; }
     const invalid = (setup ? [name, user, password, confirm] : [user, password]).find(input => input.getAttribute('aria-invalid') === 'true');
     if (invalid) { invalid.focus(); return; }
     busy = true; fields.disabled = true; submit.querySelector('span').textContent = setup ? 'Creando cuenta…' : 'Verificando…';
     let navigating = false;
     try {
       const result = await request('/api/auth/' + (setup ? 'bootstrap' : 'login'), { username: user.value.trim(), password: password.value, ...(setup ? { name: name.value.trim() } : { role: profileKey }) });
-      password.value = ''; confirm.value = ''; passwordVisible(false);
+      password.value = ''; confirm.value = ''; passwordVisible(false); passwordRequirements?.update();
       if (!['/ordenes.html', '/usuarios.html', '/avances.html'].includes(result.destination)) throw Error('No fue posible abrir el sistema. Intenta nuevamente.');
       navigating = true; location.replace(result.destination);
-    } catch (error) { password.value = ''; confirm.value = ''; passwordVisible(false); notify(error.message); }
+    } catch (error) { password.value = ''; confirm.value = ''; passwordVisible(false); passwordRequirements?.update(); notify(error.message); }
     finally { busy = false; if (!navigating) { fields.disabled = false; submit.querySelector('span').textContent = setup ? 'Crear cuenta de administrador' : 'Iniciar sesión'; } }
   });
 
@@ -75,7 +76,10 @@
         for (const input of [name, confirm]) { input.disabled = false; input.required = true; }
         $('login-name-field').hidden = false; $('login-confirm-field').hidden = false;
         $('login-setup-note').hidden = false; $('login-password-hint').hidden = false;
-        password.autocomplete = 'new-password'; password.minLength = 15;
+        password.autocomplete = 'new-password'; password.minLength = 8; confirm.minLength = 8;
+        $('login-password-requirements').hidden = false;
+        for (const input of [password, confirm]) input.setAttribute('aria-describedby', input.getAttribute('aria-describedby') + ' login-password-requirements');
+        passwordRequirements = window.SACOPPasswordRequirements.mount({ password, confirm, root: $('login-password-requirements'), submit });
         submit.querySelector('span').textContent = 'Crear cuenta de administrador';
         document.querySelector('.login-skip').href = '#login-name';
       }

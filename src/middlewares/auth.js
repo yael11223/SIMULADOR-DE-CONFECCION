@@ -25,6 +25,14 @@ function requireAdmin(req, res, next) {
   if (req.auth?.user.role !== 'admin') return res.status(403).json({ message: 'Esta función está disponible únicamente para el administrador.' });
   next();
 }
+function requireOrderCreator(req, res, next) {
+  if (!['admin', 'administrativos'].includes(req.auth?.user.role)) return res.status(403).json({ message: 'Solo el Administrador y el Coordinador de área pueden crear órdenes.' });
+  next();
+}
+function requireOrderDeletion(req, res, next) {
+  if (!['admin', 'administrativos'].includes(req.auth?.user.role)) return res.status(403).json({ message: 'Solo el Administrador y el Coordinador de área pueden eliminar órdenes.' });
+  next();
+}
 function restrictLeader(req, res, next) {
   if (req.auth?.user.role === 'lideres-linea' && !/^\/progress(?:\/|$)/.test(req.path)) return res.status(403).json({ message: 'El líder registra la producción desde la captura del módulo que tiene asignado.' });
   next();
@@ -58,4 +66,4 @@ function limiter({ max = 10, windowMs = 15 * 60 * 1000, key = req => req.ip, now
     next();
   };
 }
-module.exports = { cookie, requireSession, requirePageSession, requireAdmin, restrictLeader, verifyCsrf, localSetup, limiter };
+module.exports = { cookie, requireSession, requirePageSession, requireAdmin, requireOrderCreator, requireOrderDeletion, restrictLeader, verifyCsrf, localSetup, limiter };

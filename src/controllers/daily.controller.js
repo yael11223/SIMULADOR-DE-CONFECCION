@@ -10,6 +10,7 @@ module.exports = {
   authorizations: wrap(req => service.authorizations(req.params.id, req.body)),
   history: wrap(req => service.history(req.params.id)),
   createOrder: wrap(req => service.saveOrder(req.body), 201),
+  lineOccupancy: wrap(() => service.lineOccupancy()),
   updateOrder: wrap(req => { if(req.body?.active===false&&!['admin','administrativos'].includes(req.auth.user.role))throw Object.assign(Error('Solo el Coordinador de área y el Administrador pueden cerrar o desactivar órdenes.'),{status:403});return service.saveOrder(req.body, req.params.id, req.auth.user); }),
   concludeOrder: wrap(req => service.concludeOrder(req.params.id, req.body, req.auth.user)),
   removeOrder: wrap(req => service.removeOrder(req.params.id)),

@@ -2,6 +2,13 @@ const database=require('../config/database');
 const request=async scope=>scope?new (database.getSql().Request)(scope):(await database.getPool()).request();
 const normalize=row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value!=null&&(key==='id'||key.endsWith('Id'))?String(value):value]));
 const id=(req,name,value)=>req.input(name,database.getSql().VarChar(20),value);
+const activeLineOrdersSql=`SELECT CONVERT(varchar(20),o.OrdenDiariaId) AS orderId,CONVERT(varchar(20),o.JornadaId) AS dayId,
+ CONVERT(varchar(20),om.ModuloId) AS moduleId,m.Nombre AS lineName,e.Codigo AS styleCode
+ FROM dbo.OrdenDiaria o JOIN dbo.OrdenDiariaModulo om ON om.OrdenDiariaId=o.OrdenDiariaId AND om.Activa=1
+ JOIN dbo.Modulo m ON m.ModuloId=om.ModuloId JOIN dbo.Estilo e ON e.EstiloId=o.EstiloId
+ WHERE o.Activa=1 ORDER BY om.ModuloId,o.OrdenDiariaId;`;
+async function lockOrderRegistration(scope){const req=await request(scope);await req.query("DECLARE @r int;EXEC @r=sys.sp_getapplock @Resource=N'SACOP:active-line-orders',@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;IF @r<0 THROW 50001,'No se pudo reservar la linea. Intenta nuevamente.',1;");}
+async function activeLineOrders(scope){return(await(await request(scope)).query(activeLineOrdersSql)).recordset;}
 
 async function days(){const req=await request();return(await req.query("SELECT CONVERT(varchar(20),j.JornadaId) AS id,CONVERT(char(10),j.Fecha,23) AS date,j.Nombre AS name,CONVERT(varchar(80),j.MinutosNetos) AS minutes,j.Activa AS active,(SELECT COUNT(*) FROM dbo.OrdenDiaria o WHERE o.JornadaId=j.JornadaId AND o.Activa=1) AS orderCount FROM dbo.JornadaProduccion j ORDER BY j.Fecha DESC,j.JornadaId DESC;")).recordset;}
 async function transaction(dayId,action){const sql=database.getSql(),scope=new sql.Transaction(await database.getPool());await scope.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);try{await new sql.Request(scope).input('resource',sql.NVarChar(255),'SACOP:day:'+dayId).query("DECLARE @r int;EXEC @r=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;IF @r<0 THROW 50001,'No se pudo bloquear la jornada.',1;");const result=await action(scope);await scope.commit();return result;}catch(error){try{await scope.rollback();}catch{}throw error;}}
@@ -9,7 +16,7 @@ async function snapshot(dayId,scope=null){
  const req=await request(scope);id(req,'day',dayId);
  const result=await req.query(`
  SELECT CONVERT(varchar(20),JornadaId) AS id,CONVERT(char(10),Fecha,23) AS date,Nombre AS name,CONVERT(varchar(80),MinutosNetos) AS minutes,Activa AS active FROM dbo.JornadaProduccion WHERE JornadaId=@day;
- SELECT AreaId AS id,Nombre AS name,Activo AS active FROM dbo.AreaProduccion ORDER BY AreaId;
+ SELECT AreaId AS id,Nombre AS name,Activo AS active,EsPreparacionExterna AS [external] FROM dbo.AreaProduccion ORDER BY AreaId;
  SELECT ModuloId AS id,Nombre AS name,AreaId AS areaId,Activo AS active FROM dbo.Modulo ORDER BY ModuloId;
  SELECT DISTINCT e.EstiloId AS id,e.Codigo AS code,e.Nombre AS name,e.Descripcion AS description,e.Activo AS active FROM dbo.Estilo e JOIN dbo.OrdenDiaria o ON o.EstiloId=e.EstiloId WHERE o.JornadaId=@day ORDER BY e.EstiloId;
  SELECT CONVERT(varchar(20),OrdenDiariaId) AS id,EstiloId AS styleId,CONVERT(varchar(20),CantidadPrendas) AS quantity,Activa AS active FROM dbo.OrdenDiaria WHERE JornadaId=@day ORDER BY OrdenDiariaId;
@@ -33,7 +40,7 @@ async function availability(scope,dayId,rows){const sql=database.getSql();for(co
 async function orderDay(orderId){const req=await request();id(req,'order',orderId);const row=(await req.query('SELECT CONVERT(varchar(20),JornadaId) AS id FROM dbo.OrdenDiaria WHERE OrdenDiariaId=@order;')).recordset[0];return row?.id??null;}
 async function concludeOrder(scope,dayId,orderId){
  const req=await request(scope);id(req,'day',dayId);id(req,'order',orderId);
- return(await req.query('UPDATE dbo.OrdenDiaria SET Activa=0 OUTPUT CONVERT(varchar(20),INSERTED.OrdenDiariaId) AS id WHERE OrdenDiariaId=@order AND JornadaId=@day;')).recordset[0]??null;
+ return(await req.query('DECLARE @closed TABLE(id varchar(20));UPDATE dbo.OrdenDiaria SET Activa=0 OUTPUT CONVERT(varchar(20),INSERTED.OrdenDiariaId) AS id INTO @closed WHERE OrdenDiariaId=@order AND JornadaId=@day;SELECT id FROM @closed;')).recordset[0]??null;
 }
 async function removeOrder(scope,dayId,orderId){
  const req=await request(scope);id(req,'day',dayId);id(req,'order',orderId);
@@ -50,6 +57,7 @@ async function removeOrder(scope,dayId,orderId){
  DELETE FROM dbo.RutaOperacionDiaria WHERE OrdenDiariaId=@order;
  DELETE FROM dbo.DistribucionManoObra WHERE OrdenDiariaId=@order;
  DELETE FROM dbo.CompromisoOrdenProduccion WHERE OrdenDiariaId=@order;
+ DELETE FROM dbo.ResponsablePreparacionExterna WHERE OrdenDiariaId=@order;
  DELETE FROM dbo.OrdenDiariaModulo WHERE OrdenDiariaId=@order;
  DELETE FROM dbo.OrdenDiaria WHERE OrdenDiariaId=@order AND JornadaId=@day;
  SELECT @@ROWCOUNT AS changed,0 AS used;`);
@@ -73,4 +81,4 @@ async function saveAnalysis(scope,input,result,hash){const sql=database.getSql()
 }
 async function stored(analysisId){const req=await request();id(req,'analysis',analysisId);const row=(await req.query('SELECT CONVERT(varchar(20),AnalisisJornadaId) AS id,CreadoEn AS createdAt,ResultadoJSON AS result FROM dbo.AnalisisJornada WHERE AnalisisJornadaId=@analysis;')).recordset[0];return row?{...row,result:JSON.parse(row.result)}:null;}
 async function history(dayId){const req=await request();id(req,'day',dayId);return(await req.query('SELECT TOP(20) CONVERT(varchar(20),AnalisisJornadaId) AS id,Tipo AS type,NombreEscenario AS scenarioName,Estado AS state,CreadoEn AS createdAt FROM dbo.AnalisisJornada WHERE JornadaId=@day ORDER BY AnalisisJornadaId DESC;')).recordset;}
-module.exports={days,transaction,snapshot,saveDay,availability,orderDay,concludeOrder,removeOrder,saveOrder,saveAssignments,budgets,authorizations,existing,saveAnalysis,stored,history};
+module.exports={days,transaction,snapshot,saveDay,availability,orderDay,concludeOrder,removeOrder,lockOrderRegistration,activeLineOrders,saveOrder,saveAssignments,budgets,authorizations,existing,saveAnalysis,stored,history};

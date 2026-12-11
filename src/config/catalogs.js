@@ -3,7 +3,7 @@ const text = (name, label, max, nullable = false) => ({ name, label, type: 'text
 const ref = (name, label, reference, nullable = false) => ({ name, label, type: 'ref', reference, nullable });
 const active = (name = 'Activo') => ({ name, label: 'Activo', type: 'boolean', defaultValue: true });
 const catalogs = {
-  areas: { table: 'AreaProduccion', label: 'Módulos de producción', keys: ['AreaId'], labelFields: ['Nombre'], fields: [id('AreaId'), text('Nombre', 'Nombre', 120), active()] },
+  areas: { table: 'AreaProduccion', label: 'Módulos de producción', keys: ['AreaId'], labelFields: ['Nombre'], fields: [id('AreaId'), text('Nombre', 'Nombre', 120), active(), { name: 'EsPreparacionExterna', label: 'Preparaciones externas', type: 'boolean', readOnly: true }] },
   modulos: { table: 'Modulo', label: 'Líneas', keys: ['ModuloId'], labelFields: ['Nombre'], fields: [id('ModuloId'), text('Nombre', 'Nombre', 120), ref('AreaId', 'Módulo de producción', 'areas', true), active()] },
   estilos: { table: 'Estilo', label: 'Estilos', keys: ['EstiloId'], labelFields: ['Codigo', 'Nombre'], fields: [id('EstiloId'), text('Codigo', 'Código', 60), text('Nombre', 'Nombre', 160), text('Descripcion', 'Descripción', 1000, true), active()] },
   operaciones: { table: 'Operacion', label: 'Operaciones', keys: ['OperacionId'], labelFields: ['Codigo', 'Nombre'], fields: [id('OperacionId'), text('Codigo', 'Código', 60), text('Nombre', 'Nombre', 200), text('Descripcion', 'Descripción', 1000, true), { name: 'SAMPorPieza', label: 'SAM por pieza (minutos)', type: 'decimal', scale: 8, max: '9999999999.99999999', nullable: true }, ref('AreaId', 'Módulo de producción', 'areas', true), ref('ModuloId', 'Línea de referencia anterior (opcional)', 'modulos', true), active()] },

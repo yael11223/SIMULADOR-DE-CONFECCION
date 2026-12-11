@@ -5,33 +5,71 @@
   const badge = state => '<span class="badge ' + (state === 'CONCLUIDO' ? 'text-bg-success' : state === 'CON_RETRASO' || state === 'NO_CONCLUIDO' ? 'text-bg-warning' : 'text-bg-secondary') + '">' + e(states[state] || state) + '</span>';
   const canManage = user => ['admin', 'administrativos'].includes(user.role);
   async function openCalendar(dayId, date) {
-    let dateRequest=0;
+    let dateRequest=0,loadingDate=false,writing=false,confirming=false;
+    const origin=document.activeElement;
     let settings = await S.api('/api/progress/calendar?' + new URLSearchParams({ dayId, date }));
     if (!settings.canManage) throw Error('Solo el Coordinador de área y el Administrador pueden configurar horarios.');
-    const body = () => '<p class="shift-day-reference"><strong>07:00–19:00</strong><span>720 min de jornada − 30 de comida − 15 de descanso = <strong>675 min netos</strong></span></p><div class="row g-3 mb-4"><div class="col-sm-6"><label class="form-label" for="shift-date">Fecha del horario</label><input id="shift-date" type="date" class="form-control" value="' + e(settings.date) + '" required></div><div class="col-sm-6"><label class="form-label" for="shift-break">Inicio del descanso común · 15 minutos</label><input id="shift-break" type="time" class="form-control" value="' + e(settings.config.breakTime) + '" min="07:00" max="18:45" required></div></div><h3 class="section-title">Comida por módulo · 30 minutos</h3><p class="small muted">Cada módulo puede salir a una hora diferente. El descanso de 15 minutos es común a todos.</p><div class="shift-meals">' + settings.modules.map(module => '<div><label class="form-label" for="shift-meal-' + e(module.id) + '">' + e(module.name) + '</label><input id="shift-meal-' + e(module.id) + '" data-meal-module="' + e(module.id) + '" type="time" class="form-control" value="' + e(settings.config.meals.find(row => row.moduleId === module.id)?.time || '') + '" min="07:00" max="18:30" required></div>').join('') + '</div><h3 class="section-title mt-4">Bihorarios de captura</h3><p class="small muted">Horas de apertura para ambas líneas. Cada ventana dura 10 minutos. El cierre final abre a las 19:00 y termina a las 19:10.</p><div id="shift-cuts" class="shift-cuts">' + settings.config.cuts.map(value => cutInput(value)).join('') + '</div><button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-add-cut>Añadir bihorario</button><p class="note mt-4 mb-0">Al publicar se ajusta la jornada y las disponibilidades completas a 675 minutos. Se conservan las ausencias y jornadas parciales. Los bihorarios que ya abrieron deben conservar su hora.</p>';
-    function cutInput(value = '') { return '<div class="shift-cut-input"><input type="time" class="form-control" data-shift-cut value="' + e(value) + '" aria-label="Hora de apertura del bihorario" min="07:10" max="19:00" required' + (value === '19:00' ? ' readonly' : '') + '>' + (value === '19:00' ? '<span class="small muted">Cierre</span>' : '<button type="button" class="icon-button" data-remove-cut aria-label="Retirar bihorario"><i class="bi bi-x-lg" aria-hidden="true"></i></button>') + '</div>'; }
+    const body = () => '<p class="shift-day-reference"><strong>07:00–19:00</strong><span>720 min de jornada − 30 de comida − 15 de descanso = <strong>675 min netos</strong></span></p>'+(settings.readOnlyReason?'<p class="alert alert-info">'+e(settings.readOnlyReason)+'</p>':'')+'<div class="row g-3 mb-4"><div class="col-sm-6"><label class="form-label" for="shift-date">Fecha del horario</label><input id="shift-date" type="date" class="form-control" value="' + e(settings.date) + '" required></div><div class="col-sm-6"><label class="form-label" for="shift-break">Inicio del descanso común · 15 minutos</label><input id="shift-break" type="time" class="form-control" value="' + e(settings.config.breakTime) + '" min="07:00" max="18:45" required'+(settings.readOnlyReason?' disabled':'')+'></div></div><h3 class="section-title">Comida por módulo · 30 minutos</h3><p class="small muted">Cada módulo puede salir a una hora diferente. El descanso de 15 minutos es común a todos.</p><div class="shift-meals">' + settings.modules.map(module => '<div><label class="form-label" for="shift-meal-' + e(module.id) + '">' + e(module.name) + '</label><input id="shift-meal-' + e(module.id) + '" data-meal-module="' + e(module.id) + '" type="time" class="form-control" value="' + e(settings.config.meals.find(row => row.moduleId === module.id)?.time || '') + '" min="07:00" max="18:30" required'+(settings.readOnlyReason?' disabled':'')+'></div>').join('') + '</div><h3 class="section-title mt-4">Bihorarios de captura</h3><p class="small muted">Puedes cambiar la hora o pulsar × para quitar un corte sin registros. Los que tienen capturas, alertas o una ventana abierta están protegidos. El cierre de las 19:00 es obligatorio.</p><div id="shift-cuts" class="shift-cuts">' + settings.config.cuts.map((value,index) => cutInput(value,index+1)).join('') + '</div><button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-add-cut'+(settings.readOnlyReason?' disabled':'')+'>Añadir bihorario</button><p class="note mt-4 mb-0">Cada ventana dura 10 minutos. Al publicar se mantienen 675 minutos netos, las ausencias y jornadas parciales.</p>'+(settings.hasSchedule&&settings.deleteReason?'<p class="shift-delete-reason mt-3 mb-0"><i class="bi bi-lock me-1" aria-hidden="true"></i>No se puede eliminar el horario completo: '+e(settings.deleteReason)+'</p>':'');
+    function cutInput(value = '', number = 0) {
+      const protectedPeriod=settings.protectedPeriods?.find(row=>row.number===number),lastProtected=Math.max(0,...(settings.protectedPeriods||[]).map(row=>row.number));
+      const reason=protectedPeriod?.reason||'',final=value==='19:00',readOnly=Boolean(settings.readOnlyReason||reason||final);
+      const removeReason=settings.readOnlyReason||reason||(number&&number<lastProtected?'Retirarlo cambiaría la numeración de un bihorario protegido.':'');
+      const hint=reason||(!settings.readOnlyReason?removeReason:'');
+      return '<div class="shift-cut-input"><div class="shift-cut-control"><input type="time" class="form-control" data-shift-cut value="'+e(value)+'" aria-label="Hora de apertura del bihorario" min="07:10" max="19:00" required'+(readOnly?' readonly':'')+'>'+(final?'<span class="small muted">Cierre</span>':'<button type="button" class="icon-button" data-remove-cut aria-label="Retirar bihorario"'+(removeReason?' disabled title="'+e(removeReason)+'"':'')+'><i class="bi bi-x-lg" aria-hidden="true"></i></button>')+'</div>'+(hint?'<small class="shift-cut-lock"><i class="bi bi-lock" aria-hidden="true"></i> '+e(hint)+'</small>':'')+'</div>';
+    }
     const node = S.ui.modal({ title: 'Jornada y bihorarios', submit: 'Publicar horario', body: '<div id="shift-editor">' + body() + '</div>',
       async onSubmit(dialog) {
+        if(writing||loadingDate||confirming)throw Error('Espera a que termine la acción actual.');
+        if(settings.readOnlyReason)throw Error(settings.readOnlyReason);
         const date = dialog.querySelector('#shift-date').value;
         if (date !== settings.date) throw Error('Espera a que termine de cargar la fecha seleccionada.');
-        await S.api('/api/progress/calendar', { method: 'PUT', body: JSON.stringify({ dayId, date, version: settings.version, breakTime: dialog.querySelector('#shift-break').value,
-          meals: [...dialog.querySelectorAll('[data-meal-module]')].map(input => ({ moduleId: input.dataset.mealModule, time: input.value })), cuts: [...dialog.querySelectorAll('[data-shift-cut]')].map(input => input.value) }) });
+        const payload={dayId,date,version:settings.version,breakTime:dialog.querySelector('#shift-break').value,meals:[...dialog.querySelectorAll('[data-meal-module]')].map(input=>({moduleId:input.dataset.mealModule,time:input.value})),cuts:[...dialog.querySelectorAll('[data-shift-cut]')].map(input=>input.value)};
+        await write(()=>S.api('/api/progress/calendar',{method:'PUT',body:JSON.stringify(payload)}));
         window.dispatchEvent(new CustomEvent('sacop-shift-updated')); S.message('Horario publicado: jornada de 07:00 a 19:00, 675 minutos netos.', false);
       }
     });
     node.classList.add('shift-calendar-dialog');
+    const removeButton=document.createElement('button');removeButton.type='button';removeButton.className='btn btn-outline-danger shift-delete-calendar';removeButton.dataset.deleteCalendar='';removeButton.textContent='Eliminar horario';node.querySelector('.modal-footer').prepend(removeButton);
+    node.querySelector('.modal-body').insertAdjacentHTML('beforeend','<div id="shift-delete-confirmation" hidden><div class="shift-delete-confirmation"><i class="bi bi-calendar-x" aria-hidden="true"></i><h3>¿Eliminar este horario?</h3><p id="shift-delete-date"></p><p>Se retirarán el horario publicado y sus bihorarios sin registros. Las órdenes, los operarios y sus asignaciones se conservarán.</p><p class="small muted">Las capturas y los avisos previos volverán a habilitarse cuando publiques otro horario.</p></div><div class="d-flex justify-content-end gap-2 flex-wrap"><button type="button" class="btn btn-outline-secondary" data-keep-calendar>Conservar horario</button><button type="button" class="btn btn-danger" data-confirm-delete-calendar>Eliminar horario</button></div></div>');
+    function feedback(error){const box=node.querySelector('#modal-feedback');box.hidden=false;box.textContent=error.message;}
+    function actions(){
+      const pending=loadingDate||writing||node.querySelector('#shift-date').value!==settings.date;
+      removeButton.hidden=confirming||!settings.hasSchedule;removeButton.disabled=pending||!settings.canDelete;removeButton.title=settings.deleteReason||'';
+      node.querySelector('#modal-submit').hidden=confirming;node.querySelector('#modal-submit').disabled=pending||Boolean(settings.readOnlyReason);
+      node.querySelector('.modal-footer').hidden=confirming;
+    }
+    function confirmation(value){confirming=value;node.classList.toggle('is-deleting-calendar',value);node.querySelector('#shift-editor').hidden=value;node.querySelector('#shift-delete-confirmation').hidden=!value;node.querySelector('#modal-feedback').hidden=true;actions();}
+    async function write(work){
+      writing=true;const controls=[...node.querySelectorAll('input,button')].map(control=>[control,control.disabled]);controls.forEach(([control])=>{control.disabled=true;});
+      try{return await work();}finally{writing=false;controls.forEach(([control,disabled])=>{control.disabled=disabled;});actions();}
+    }
+    const keepOpen=event=>{if(writing){event.preventDefault();event.stopImmediatePropagation();}};
+    node.addEventListener('cancel',keepOpen,true);node.addEventListener('keydown',event=>{if(event.key==='Escape')keepOpen(event);},true);
+    node.addEventListener('keydown',event=>{
+      if(event.key!=='Tab')return;event.stopImmediatePropagation();
+      const controls=[...node.querySelectorAll('input:not([disabled]),select:not([disabled]),button:not([disabled]),a[href]')].filter(control=>!control.closest('[hidden]'));
+      const first=controls[0],last=controls.at(-1);if(!first){event.preventDefault();return;}
+      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+    },true);
     node.addEventListener('click', event => {
-      if (event.target.closest('[data-add-cut]')) { const last = node.querySelector('[data-shift-cut][readonly]').closest('.shift-cut-input'); last.insertAdjacentHTML('beforebegin', cutInput()); }
-      event.target.closest('[data-remove-cut]')?.closest('.shift-cut-input').remove();
+      const button=event.target.closest('button');if(!button||button.disabled||writing)return;
+      if(button.hasAttribute('data-add-cut')){const last=[...node.querySelectorAll('[data-shift-cut]')].find(input=>input.value==='19:00').closest('.shift-cut-input');last.insertAdjacentHTML('beforebegin',cutInput());}
+      if(button.hasAttribute('data-remove-cut'))button.closest('.shift-cut-input').remove();
+      if(button.hasAttribute('data-delete-calendar')){if(!settings.canDelete)return;node.querySelector('#shift-delete-date').textContent='Fecha: '+settings.date.split('-').reverse().join('/');confirmation(true);node.querySelector('[data-keep-calendar]').focus();}
+      if(button.hasAttribute('data-keep-calendar'))confirmation(false);
+      if(button.hasAttribute('data-confirm-delete-calendar')){
+        const target={dayId,date:settings.date,version:settings.version};
+        write(()=>S.api('/api/progress/calendar',{method:'DELETE',body:JSON.stringify(target)})).then(result=>{S.ui.closeModal();origin?.focus?.({preventScroll:true});window.dispatchEvent(new CustomEvent('sacop-shift-updated'));S.message(result.message,false);}).catch(feedback);
+      }
     });
     node.addEventListener('change', async event => {
-      if (event.target.id !== 'shift-date') return;
-      const request=++dateRequest,selectedDate=event.target.value;
-      node.querySelector('#modal-submit').disabled = true;
-      try { const result = await S.api('/api/progress/calendar?' + new URLSearchParams({ dayId, date: selectedDate })); if(request!==dateRequest)return;settings=result;node.querySelector('#shift-editor').innerHTML = body(); }
-      catch (error) { if(request===dateRequest){node.querySelector('#modal-feedback').textContent = error.message; node.querySelector('#modal-feedback').hidden = false;} }
-      finally { if(request===dateRequest)node.querySelector('#modal-submit').disabled = false; }
+      if(event.target.id!=='shift-date'||writing)return;
+      const request=++dateRequest,selectedDate=event.target.value;loadingDate=true;actions();
+      try{const result=await S.api('/api/progress/calendar?'+new URLSearchParams({dayId,date:selectedDate}));if(request!==dateRequest||!node.isConnected)return;settings=result;node.querySelector('#shift-editor').innerHTML=body();node.querySelector('#modal-feedback').hidden=true;}
+      catch(error){if(request===dateRequest&&node.isConnected)feedback(error);}
+      finally{if(request===dateRequest&&node.isConnected){loadingDate=false;actions();}}
     });
+    actions();
   }
   function summaryHTML(summary) {
     return '<div class="shift-summary-head"><strong>Orden #' + e(summary.orderId) + ' · ' + e(summary.styleCode) + '</strong>' + badge(summary.state) + '<p class="small muted mt-2">Meta: ' + S.number(summary.goal, 0) + ' prendas · Compromiso: ' + e(summary.deadline || 'Por definir') + (summary.deadline ? ' a las 19:00' : '') + '</p>' + (summary.closedAt ? '<p class="small">Concluida: ' + e(instant(summary.closedAt)) + ' · ' + e(summary.closedBy || '') + '</p>' : '') + '</div>' + S.table([

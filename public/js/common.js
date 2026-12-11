@@ -99,6 +99,23 @@ window.SACOP = (() => {
     if (!body.data?.user) { location.replace('/login.html'); throw new Error('Tu sesión terminó. Inicia sesión nuevamente.'); }
     return body.data;
   })();
+  sessionReady.then(session => {
+    let checking = false;
+    async function heartbeat() {
+      if (document.hidden || checking) return;
+      checking = true;
+      try {
+        const response = await fetch('/api/auth/session', { cache: 'no-store', credentials: 'same-origin' });
+        if (!response.ok) return;
+        const current = (await response.json()).data;
+        if (!current?.user) { location.replace('/login/' + session.user.role); return; }
+        if (current.user.id !== session.user.id || current.user.role !== session.user.role) { location.reload(); return; }
+        session.csrfToken = current.csrfToken;
+      } catch {} finally { checking = false; }
+    }
+    setInterval(heartbeat, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) heartbeat(); });
+  }).catch(() => {});
   async function api(url, options = {}) {
     const session = await sessionReady;
     const writing = !['GET', 'HEAD'].includes((options.method || 'GET').toUpperCase());

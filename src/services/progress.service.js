@@ -9,6 +9,8 @@ const clock = require('../utils/production-clock');
 const shiftRepository = require('../repositories/shift.repository');
 const shiftCalendar = require('./shift-calendar.service');
 const productionReport = require('./progress-overview.service');
+const externalRepository = require('../repositories/external-preparations.repository');
+const external = require('../utils/external-preparations');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const key = row => row.orderId + ':' + row.styleOperationId;
 const receivesAlerts = actor => ['admin', 'administrativos'].includes(actor.role);
@@ -45,10 +47,28 @@ async function saveModule(userId, input, actor) {
 }
 async function metadata(actor) {
   const [days, modules, lines, leaders] = await Promise.all([repository.days(), repository.modules(), repository.lines(), repository.leaders()]);
-  const own = leaders.find(row => row.userId === actor.id);
-  return { days, lines: lines.filter(row => row.active && (actor.role!=='lideres-linea'||!own?.lineId||row.id===own.lineId)), modules: modules.filter(row => row.active && (actor.role !== 'lideres-linea' || row.id === own?.moduleId)),
-    assigned: actor.role !== 'lideres-linea' || Boolean(own), canCapture: actor.role === 'lideres-linea',
+  const responsibilities = await externalRepository.responsibilities(null), own = leaders.find(row => row.userId === actor.id);
+  const allowed = allowedModules(modules, actor, own, responsibilities);
+  return { days, lines: allowedLines(lines, actor, own, responsibilities), modules: allowed,
+    assigned: actor.role !== 'lideres-linea' || allowed.length > 0, canCapture: actor.role === 'lideres-linea',
     receivesAlerts: receivesAlerts(actor), canManageCalendar: shiftCalendar.canManage(actor), today: clock.today(clock.now()), serverTime: clock.now().toISOString(), timeZone: clock.TIME_ZONE };
+}
+const ownExternal = (responsibilities, actor) => responsibilities.filter(row => row.leaderId === actor.id && row.leaderName);
+function allowedModules(modules, actor, own, responsibilities) {
+  return modules.filter(module => module.active && (actor.role !== 'lideres-linea' || (module.external
+    ? ownExternal(responsibilities, actor).some(row => row.moduleId === module.id)
+    : module.id === own?.moduleId)));
+}
+function allowedLines(lines, actor, own, responsibilities, module) {
+  return lines.filter(line => line.active && (actor.role !== 'lideres-linea'
+    || (!module?.external && own && (!own.lineId || line.id === own.lineId))
+    || ownExternal(responsibilities, actor).some(row => row.lineId === line.id && (!module || row.moduleId === module.id))));
+}
+function scopedRows(rows, modules, actor, own, responsibilities) {
+  if (actor.role !== 'lideres-linea') return rows;
+  return rows.filter(row => external.isExternal(modules, row.moduleId)
+    ? ownExternal(responsibilities, actor).some(value => key(value) === key(row) && value.lineId === row.lineId && value.moduleId === row.moduleId)
+    : row.moduleId === own?.moduleId && (!own.lineId || row.lineId === own.lineId));
 }
 async function ensurePeriods(scope, snapshot, date) {
   let rows = await repository.periods(snapshot.day.id, date, scope);
@@ -80,19 +100,20 @@ async function build(scope, input, actor) {
   const snapshot = await daily.snapshot(input.dayId, scope);
   if (!snapshot) throw fail(404, 'La jornada ya no existe.');
   const allModules = (await repository.modules(scope)).filter(row => row.active), leaders = await repository.leaders(scope);
-  const own = leaders.find(row => row.userId === actor.id);
-  if (actor.role === 'lideres-linea' && (!own || input.moduleId && input.moduleId !== own.moduleId)) throw fail(403, 'Solo puedes capturar las operaciones del módulo que tienes asignado.');
-  const allowed = actor.role === 'lideres-linea' ? allModules.filter(row => row.id === own.moduleId) : allModules;
+  const own = leaders.find(row => row.userId === actor.id), responsibilities = await externalRepository.responsibilities(input.dayId, scope);
+  const allowed = allowedModules(allModules, actor, own, responsibilities);
+  if (actor.role === 'lideres-linea' && (!allowed.length || input.moduleId && !allowed.some(row => row.id === input.moduleId))) throw fail(403, 'Solo puedes capturar tu módulo y las Preparaciones externas que te asignaron.');
   const moduleId = input.moduleId || allowed[0]?.id;
   if (!moduleId || !allowed.some(row => row.id === moduleId)) throw failure('Selecciona un módulo de producción activo.');
-  if(actor.role==='lideres-linea'&&own.lineId&&input.lineId&&own.lineId!==input.lineId)throw fail(403,'Solo puedes capturar la línea que tienes asignada.');
-  const activeLines = snapshot.modules.filter(row => row.active&&(actor.role!=='lideres-linea'||!own.lineId||row.id===own.lineId)), lineId = input.lineId || activeLines[0]?.id;
+  const activeLines = allowedLines(snapshot.modules, actor, own, responsibilities, allowed.find(module => module.id === moduleId)), lineId = input.lineId || activeLines[0]?.id;
+  if (input.lineId && !snapshot.modules.some(row => row.active && row.id === input.lineId)) throw failure('Selecciona una línea de producción activa.');
+  if (actor.role === 'lideres-linea' && input.lineId && !activeLines.some(row => row.id === input.lineId)) throw fail(403, 'Solo puedes capturar las operaciones y líneas que tienes asignadas.');
   if (!lineId || !activeLines.some(row => row.id === lineId)) throw failure('Selecciona una línea de producción activa.');
-  const records = await admin.data(scope), allRows = operations(snapshot, records, moduleId), rows = allRows.filter(row => row.lineId === lineId);
+  const records = await admin.data(scope), allRows = scopedRows(operations(snapshot, records, moduleId), allModules, actor, own, responsibilities), rows = allRows.filter(row => row.lineId === lineId);
   const periods = await ensurePeriods(scope, snapshot, input.date), captures = await repository.captures(input.dayId, input.date, scope);
   const calendar = await shiftRepository.calendar(input.dayId, input.date, scope);
   const now = clock.now();
-  const revision = createHash('sha256').update(JSON.stringify({ actor: actor.id, date: input.date, dayId: input.dayId, moduleId, lineId, own: own?.assignedAt, active: snapshot.day.active, rows })).digest('hex');
+  const revision = createHash('sha256').update(JSON.stringify({ actor: actor.id, date: input.date, dayId: input.dayId, moduleId, lineId, own: own?.assignedAt, external: ownExternal(responsibilities, actor), active: snapshot.day.active, rows })).digest('hex');
   const exposed = rows.map(row => ({ ...row, reports: captures.filter(capture => key(capture) === key(row) && capture.moduleId === moduleId && capture.lineId === lineId).map(capture => ({ periodId: capture.periodId, periodNumber: capture.periodNumber, quantity: capture.quantity, version: capture.version, capturedBy: capture.capturedBy, updatedAt: capture.updatedAt, workers: parse(capture.workersJSON) })) }));
   return { date: input.date, day: { ...snapshot.day, minutes: periods[0]?.duration || snapshot.day.minutes }, modules: allowed, moduleId,
     moduleName: allowed.find(row => row.id === moduleId).name, lineId, lineName: activeLines.find(row => row.id === lineId).name,
@@ -108,19 +129,58 @@ async function context(input, actor) {
   if (value.date > clock.today(clock.now())) throw failure('No se puede capturar una fecha futura.');
   return repository.transaction(value.dayId, scope => build(scope, value, actor));
 }
+async function reminders(actor) {
+  if (actor?.role !== 'lideres-linea') throw fail(403, 'Los recordatorios de bihorarios corresponden al líder de línea.');
+  const now = clock.now(), date = clock.today(now);
+  const rows = await repository.transaction(null, async scope => {
+    const modules = (await repository.modules(scope)).filter(row => row.active), own = (await repository.leaders(scope)).find(row => row.userId === actor.id);
+    const responsibilities = await externalRepository.responsibilities(null, scope);
+    if (!own && !ownExternal(responsibilities, actor).length) return [];
+    const records = await admin.data(scope), result = [];
+    for (const day of await repository.days(scope)) {
+      const snapshot = await daily.snapshot(day.id, scope); if (!snapshot?.day.active) continue;
+      const assigned = responsibilities.filter(row => row.dayId === day.id);
+      const operationsForLeader = scopedRows(operations(snapshot, records, null), modules, actor, own, assigned)
+        .filter(row => modules.some(module => module.id === row.moduleId) && snapshot.modules.some(line => line.active && line.id === row.lineId));
+      if (!operationsForLeader.length) continue;
+      let periods = await repository.periods(day.id, date, scope);
+      if (!periods.length) {
+        const calendar = await shiftRepository.calendar(day.id, date, scope);
+        if (!calendar) continue; // Do not invent a schedule or publish capture windows from this read.
+        periods = shiftCalendar.periods(date, calendar.config);
+      }
+      const captures = await repository.captures(day.id, date, scope), groups = new Map();
+      for (const row of operationsForLeader) {
+        const groupKey = row.moduleId + ':' + row.lineId;
+        if (!groups.has(groupKey)) groups.set(groupKey, []);
+        groups.get(groupKey).push(row);
+      }
+      for (const period of periods.filter(row => Date.parse(row.closesAt) > now.getTime())) for (const group of groups.values()) {
+        const first = group[0], reported = group.filter(row => captures.some(capture => period.id && capture.periodId === period.id && capture.moduleId === first.moduleId && capture.lineId === first.lineId && key(capture) === key(row))).length;
+        result.push({ key: [day.id, date, period.opensAt, first.moduleId, first.lineId].join('|'),
+          dayId: day.id, dayName: day.name, date, moduleId: first.moduleId,
+          moduleName: modules.find(module => module.id === first.moduleId).name, lineId: first.lineId, lineName: first.lineName,
+          number: period.number, final: Boolean(period.final), opensAt: period.opensAt, closesAt: period.closesAt,
+          operationCount: group.length, reported, complete: reported === group.length });
+      }
+    }
+    return result.sort((a, b) => Date.parse(a.opensAt) - Date.parse(b.opensAt) || a.key.localeCompare(b.key));
+  });
+  return { date, serverTime: now.toISOString(), leadMinutes: 10, rows };
+}
 async function overview(input, actor) {
   const value = validate.overview(input);
   return repository.transaction(value.dayId, async scope => {
     const snapshot = await daily.snapshot(value.dayId, scope);
     if (!snapshot) throw fail(404, 'La jornada ya no existe.');
     const now = clock.now(), date = clock.today(now);
-    const own = (await repository.leaders(scope)).find(row => row.userId === actor.id);
-    if (actor.role === 'lideres-linea' && !own) throw fail(403, 'Tu cuenta todavía no tiene un módulo a cargo.');
-    if(actor.role==='lideres-linea'&&own.lineId&&value.lineId&&own.lineId!==value.lineId)throw fail(403,'Solo puedes consultar la línea que tienes asignada.');
-    const lines=snapshot.modules.filter(row=>row.active&&(actor.role!=='lideres-linea'||!own.lineId||row.id===own.lineId)),lineId=value.lineId||lines[0]?.id;
+    const own = (await repository.leaders(scope)).find(row => row.userId === actor.id), responsibilities = await externalRepository.responsibilities(value.dayId, scope);
+    if (actor.role === 'lideres-linea' && !own && !ownExternal(responsibilities, actor).length) throw fail(403, 'Tu cuenta todavía no tiene operaciones a cargo.');
+    const lines=allowedLines(snapshot.modules, actor, own, responsibilities),lineId=value.lineId||lines[0]?.id;
+    if (actor.role === 'lideres-linea' && value.lineId && snapshot.modules.some(row => row.active && row.id === value.lineId) && !lines.some(row => row.id === value.lineId)) throw fail(403, 'Solo puedes consultar las operaciones y líneas que tienes asignadas.');
     if(!lineId||!lines.some(row=>row.id===lineId))throw failure('Selecciona una línea de producción activa.');
-    const modules = (await repository.modules(scope)).filter(row => row.active && (actor.role !== 'lideres-linea' || row.id === own.moduleId));
-    const allRows = operations(snapshot, await admin.data(scope), null).filter(row => modules.some(module => module.id === row.moduleId));
+    const modules = allowedModules(await repository.modules(scope), actor, own, responsibilities).filter(module => !module.external || external.inUse(snapshot, module.id));
+    const allRows = scopedRows(operations(snapshot, await admin.data(scope), null), modules, actor, own, responsibilities).filter(row => modules.some(module => module.id === row.moduleId));
     const rows = allRows.filter(row => row.lineId === lineId);
     const stored = await repository.periods(value.dayId, date, scope);
     const calendar = await shiftRepository.calendar(value.dayId, date, scope);
@@ -132,7 +192,7 @@ async function overview(input, actor) {
       lines: lines.map(line => ({ id: line.id, name: line.name, operationCount: allRows.filter(row => row.lineId === line.id).length })),
       unassignedLineCount: allRows.filter(row => row.lineId == null).length,
       calendar: calendar?.config || null, scheduleReady: stored.length>0||Boolean(calendar),
-      modules: modules.map(module => ({ id: module.id, name: module.name, ...productionReport.build(exposed.filter(row => row.moduleId === module.id),
+      modules: modules.filter(module => !module.external || rows.some(row => row.moduleId === module.id)).map(module => ({ id: module.id, name: module.name, ...productionReport.build(exposed.filter(row => row.moduleId === module.id),
         referencePeriods(periods, date, calendar, module.id, Boolean(calendar) || stored.length > 0), calendar ? '675' : minutes, now) })) };
   });
 }
@@ -163,19 +223,30 @@ async function save(input, actor) {
 async function scanAlerts() {
   const date = clock.today(clock.now());
   const result = await repository.transaction(null, async scope => {
-    const leaders = await repository.leaders(scope); if (!leaders.length) return { created: 0 };
-    const days = await repository.days(scope), records = await admin.data(scope), targets = [];
+    const primary = await repository.leaders(scope), accounts = await externalRepository.leaders(scope);
+    const leaders = accounts.map(account => ({ ...account, ...primary.find(row => row.userId === account.userId) }));
+    if (!leaders.length) return { created: 0 };
+    const modules = await repository.modules(scope), days = await repository.days(scope), records = await admin.data(scope), targets = [];
     for (const day of days.sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1)) {
       await repository.lockDay(scope, day.id);
       const snapshot = await daily.snapshot(day.id, scope); if (!snapshot?.day.active) continue;
       const periods = await ensurePeriods(scope, snapshot, date), captures = await repository.captures(day.id, date, scope);
-      const grouped = new Map();
+      const responsibilities = await externalRepository.responsibilities(day.id, scope);
+      const allRows = operations(snapshot, records, null).filter(row => snapshot.modules.some(line => line.active && line.id === row.lineId) && modules.some(module => module.active && module.id === row.moduleId));
       for (const leader of leaders) {
-        if (!grouped.has(leader.moduleId)) grouped.set(leader.moduleId, operations(snapshot, records, leader.moduleId).filter(row => snapshot.modules.some(line => line.active && line.id === row.lineId)));
-        const rows = grouped.get(leader.moduleId).filter(row=>!leader.lineId||row.lineId===leader.lineId); if (!rows.length) continue;
-        for (const period of periods.filter(row => row.id && clock.state(row, clock.now()) === 'CERRADO' && Date.parse(leader.assignedAt) < Date.parse(row.closesAt))) {
-          const missing = rows.filter(row => !captures.some(capture => capture.periodId === period.id && capture.moduleId === leader.moduleId && capture.lineId === row.lineId && key(capture) === key(row))).map(row => ({ orderId: row.orderId, styleOperationId: row.styleOperationId, lineId: row.lineId, lineName: row.lineName, code: row.code, name: row.name, styleCode: row.styleCode }));
-          if (missing.length) targets.push({ leader, period, missing });
+        const actor = { id: leader.userId, role: 'lideres-linea' }, rows = scopedRows(allRows, modules, actor, leader, responsibilities);
+        if (!rows.length) continue;
+        for (const period of periods.filter(row => row.id && clock.state(row, clock.now()) === 'CERRADO')) {
+          const missing = rows.filter(row => {
+            const assignedAt = external.isExternal(modules, row.moduleId) ? ownExternal(responsibilities, actor).find(value => key(value) === key(row) && value.lineId === row.lineId)?.assignedAt : leader.assignedAt;
+            return Date.parse(assignedAt) < Date.parse(period.closesAt) && !captures.some(capture => capture.periodId === period.id && capture.moduleId === row.moduleId && capture.lineId === row.lineId && key(capture) === key(row));
+          }).map(row => ({ dayId: day.id, orderId: row.orderId, styleOperationId: row.styleOperationId, moduleId: row.moduleId,
+            moduleName: modules.find(module => module.id === row.moduleId)?.name, lineId: row.lineId, lineName: row.lineName, code: row.code, name: row.name, styleCode: row.styleCode }));
+          if (missing.length) {
+            const previous = targets.find(value => value.leader.userId === leader.userId && value.period.opensAt === period.opensAt);
+            if (previous) previous.missing.push(...missing);
+            else targets.push({ leader: { ...leader, moduleId: leader.moduleId || missing[0].moduleId }, period, missing });
+          }
         }
       }
     }
@@ -210,4 +281,4 @@ async function readAlerts(input, actor) {
     return { read: true };
   });
 }
-module.exports = { metadata, context, overview, save, moduleSettings, saveModule, scanAlerts, alerts, readAlerts, productionRows: operations };
+module.exports = { metadata, context, reminders, overview, save, moduleSettings, saveModule, scanAlerts, alerts, readAlerts, productionRows: operations };

@@ -8,6 +8,8 @@
   <link rel="icon" type="image/png" href="/images/sacop-emblema.png">
   <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.css">
   <link rel="stylesheet" href="/css/login.css">
+  <link rel="stylesheet" href="/css/password-requirements.css">
+  <script defer src="/js/password-requirements.js"></script>
   <script defer src="/js/login.js"></script>
 </head>
 <body class="login-page">
@@ -111,7 +113,7 @@
                 <button id="login-toggle-password" class="login-password-toggle" type="button" aria-controls="login-password" aria-label="Mostrar contraseña" aria-pressed="false"><i class="bi bi-eye" aria-hidden="true"></i></button>
               </div>
               <p id="login-password-error" class="login-field-error" hidden></p>
-              <p id="login-password-hint" class="login-input-hint" hidden>De 15 a 128 caracteres. Puedes usar una frase.</p>
+              <p id="login-password-hint" class="login-input-hint" hidden>De 8 a 128 caracteres. Puedes usar letras, números, símbolos o una frase.</p>
             </div>
 
             <div id="login-confirm-field" class="login-field" hidden>
@@ -123,6 +125,7 @@
               <p id="login-confirm-error" class="login-field-error" hidden></p>
             </div>
 
+            <div id="login-password-requirements" hidden></div>
             <button id="login-submit" class="login-submit" type="submit"><span>Iniciar sesión</span><i class="bi bi-arrow-right" aria-hidden="true"></i></button>
           </fieldset>
           <p id="login-feedback" class="login-feedback" role="status" tabindex="-1" hidden></p>

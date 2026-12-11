@@ -11,6 +11,9 @@ router.post('/login', jsonWrite, auth.limiter({ max: 60 }), auth.limiter({ key: 
 router.post('/logout', auth.requireSession, auth.verifyCsrf, jsonWrite, controller.logout);
 router.get('/users', auth.requireSession, auth.requireAdmin, controller.users);
 router.post('/users', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, controller.createUser);
+router.put('/users/:id', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, controller.updateUser);
+router.put('/users/:id/password', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, controller.changePassword);
+router.patch('/users/:id/status', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, controller.setActive);
 router.delete('/users/:id', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, controller.removeUser);
 router.get('/users/:id/module', auth.requireSession, auth.requireAdmin, require('../controllers/progress.controller').moduleSettings);
 router.put('/users/:id/module', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, require('../controllers/progress.controller').saveModule);

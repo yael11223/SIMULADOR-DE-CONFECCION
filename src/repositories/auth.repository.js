@@ -10,7 +10,16 @@ async function findUser(username) {
   return (await req.input('username', sql.VarChar(80), username).query('SELECT ' + columns + ',ContrasenaHash AS passwordHash FROM dbo.UsuarioSistema WHERE Usuario=@username AND EliminadoEnUTC IS NULL;')).recordset[0] || null;
 }
 async function users() {
-  return (await (await request()).query('SELECT ' + columns + ' FROM dbo.UsuarioSistema WHERE EliminadoEnUTC IS NULL ORDER BY Nombre,UsuarioId;')).recordset;
+  return (await (await request()).query(`SELECT CONVERT(varchar(20),u.UsuarioId) AS id,u.Nombre AS name,u.Usuario AS username,
+    u.Rol AS role,u.Activo AS active,u.CreadoEn AS createdAt,
+    CONVERT(bit,CASE WHEN u.Activo=1 AND presence.IsOnline=1 THEN 1 ELSE 0 END) AS [online],
+    CASE WHEN presence.LastSeenAt IS NULL THEN NULL ELSE CONVERT(varchar(33),presence.LastSeenAt,126)+'Z' END AS lastSeenAt
+    FROM dbo.UsuarioSistema u OUTER APPLY(
+      SELECT MAX(s.UltimoAccesoEn) AS LastSeenAt,
+        MAX(CASE WHEN s.UltimoAccesoEn>=DATEADD(second,-120,SYSUTCDATETIME()) THEN 1 ELSE 0 END) AS IsOnline
+      FROM dbo.SesionUsuario s WHERE s.UsuarioId=u.UsuarioId AND s.ExpiraEn>SYSUTCDATETIME()
+        AND s.UltimoAccesoEn>DATEADD(minute,-30,SYSUTCDATETIME())
+    ) presence WHERE u.EliminadoEnUTC IS NULL ORDER BY u.Nombre,u.UsuarioId;`)).recordset;
 }
 async function userById(userId, scope) {
   const sql = database.getSql(), req = await request(scope);
@@ -34,6 +43,31 @@ async function removeUser(userId, scope) {
     DELETE FROM dbo.SesionUsuario WHERE UsuarioId=@userId;
     DELETE FROM dbo.LiderModuloProduccion WHERE UsuarioId=@userId;`);
 }
+async function updateUser(userId, user, scope) {
+  const sql = database.getSql(), req = await request(scope);
+  req.input('userId', sql.Int, Number(userId)).input('name', sql.NVarChar(150), user.name)
+    .input('username', sql.VarChar(80), user.username).input('role', sql.VarChar(30), user.role);
+  await req.query('UPDATE dbo.UsuarioSistema SET Nombre=@name,Usuario=@username,Rol=@role WHERE UsuarioId=@userId AND EliminadoEnUTC IS NULL;');
+}
+async function changePassword(userId, passwordHash, scope) {
+  const sql = database.getSql(), req = await request(scope);
+  await req.input('userId', sql.Int, Number(userId)).input('passwordHash', sql.VarChar(255), passwordHash)
+    .query('UPDATE dbo.UsuarioSistema SET ContrasenaHash=@passwordHash WHERE UsuarioId=@userId AND EliminadoEnUTC IS NULL;');
+}
+async function setActive(userId, active, scope) {
+  const sql = database.getSql(), req = await request(scope);
+  await req.input('userId', sql.Int, Number(userId)).input('active', sql.Bit, active)
+    .query('UPDATE dbo.UsuarioSistema SET Activo=@active WHERE UsuarioId=@userId AND EliminadoEnUTC IS NULL;');
+}
+async function revokeSessions(userId, scope) {
+  await (await request(scope)).input('userId', database.getSql().Int, Number(userId))
+    .query('DELETE FROM dbo.SesionUsuario WHERE UsuarioId=@userId;');
+}
+async function resumeLeader(userId, scope) {
+  await (await request(scope)).input('userId', database.getSql().Int, Number(userId)).query(`
+    UPDATE dbo.LiderModuloProduccion SET AsignadoEnUTC=SYSUTCDATETIME() WHERE UsuarioId=@userId;
+    UPDATE dbo.ResponsablePreparacionExterna SET AsignadoEnUTC=SYSUTCDATETIME() WHERE UsuarioLiderId=@userId;`);
+}
 async function createUser(user, scope) {
   const sql = database.getSql(), req = await request(scope);
   req.input('name', sql.NVarChar(150), user.name).input('username', sql.VarChar(80), user.username)
@@ -49,22 +83,53 @@ async function bootstrap(action) {
     const result = await action(scope); await scope.commit(); return result;
   } catch (error) { try { await scope.rollback(); } catch {} throw error; }
 }
-async function createSession(userId, tokenHash, scope) {
+async function createSession(userId, tokenHash, scope, expectedUser = null) {
   const sql = database.getSql(), req = await request(scope);
-  req.input('userId', sql.Int, Number(userId)).input('hash', sql.Char(64), tokenHash);
-  await req.query('DELETE FROM dbo.SesionUsuario WHERE ExpiraEn<=SYSUTCDATETIME() OR UltimoAccesoEn<=DATEADD(minute,-30,SYSUTCDATETIME());INSERT dbo.SesionUsuario(TokenHash,UsuarioId,ExpiraEn) VALUES(@hash,@userId,DATEADD(hour,8,SYSUTCDATETIME()));');
+  req.input('userId', sql.Int, Number(userId)).input('hash', sql.Char(64), tokenHash)
+    .input('expectedRole', sql.VarChar(30), expectedUser?.role || null)
+    .input('expectedUsername', sql.VarChar(80), expectedUser?.username || null)
+    .input('expectedPasswordHash', sql.VarChar(255), expectedUser?.passwordHash || null);
+  // Session and its notices succeed together. An existing bootstrap transaction owns its commit.
+  await req.query(`SET XACT_ABORT ON;
+    DECLARE @ownTransaction bit=CASE WHEN @@TRANCOUNT=0 THEN 1 ELSE 0 END;
+    IF @ownTransaction=1 BEGIN TRANSACTION;
+    BEGIN TRY
+      -- Serialize against account changes after password verification and before issuing a session.
+      IF NOT EXISTS(SELECT 1 FROM dbo.UsuarioSistema WITH(UPDLOCK,HOLDLOCK)
+        WHERE UsuarioId=@userId AND Activo=1 AND EliminadoEnUTC IS NULL
+          AND (@expectedRole IS NULL OR Rol=@expectedRole)
+          AND (@expectedUsername IS NULL OR Usuario=@expectedUsername)
+          AND (@expectedPasswordHash IS NULL OR ContrasenaHash=@expectedPasswordHash))
+        THROW 50002,'Los datos de acceso cambiaron.',1;
+      DELETE FROM dbo.SesionUsuario WHERE ExpiraEn<=SYSUTCDATETIME() OR UltimoAccesoEn<=DATEADD(minute,-30,SYSUTCDATETIME());
+      INSERT dbo.SesionUsuario(TokenHash,UsuarioId,ExpiraEn) VALUES(@hash,@userId,DATEADD(hour,8,SYSUTCDATETIME()));
+      INSERT dbo.NotificacionAccesoUsuario(UsuarioDestinoId,UsuarioOrigenId,NombreUsuario,Rol)
+      SELECT recipient.UsuarioId,source.UsuarioId,source.Nombre,source.Rol
+      FROM dbo.UsuarioSistema recipient CROSS JOIN dbo.UsuarioSistema source
+      WHERE source.UsuarioId=@userId AND recipient.UsuarioId<>@userId
+        AND recipient.Activo=1 AND recipient.EliminadoEnUTC IS NULL
+        AND recipient.Rol IN ('admin','administrativos');
+      IF @ownTransaction=1 COMMIT;
+    END TRY
+    BEGIN CATCH
+      IF @ownTransaction=1 AND XACT_STATE()<>0 ROLLBACK;
+      THROW;
+    END CATCH;`);
 }
 async function findSession(tokenHash) {
   const sql = database.getSql(), req = await request();
   req.input('hash', sql.Char(64), tokenHash);
-  return (await req.query(`UPDATE s SET UltimoAccesoEn=SYSUTCDATETIME()
+  return (await req.query(`DECLARE @matched TABLE(id varchar(20),name nvarchar(150),username varchar(80),role varchar(30),active bit);
+    UPDATE s SET UltimoAccesoEn=SYSUTCDATETIME()
     OUTPUT CONVERT(varchar(20),u.UsuarioId) AS id,u.Nombre AS name,u.Usuario AS username,u.Rol AS role,u.Activo AS active
+    INTO @matched
     FROM dbo.SesionUsuario s JOIN dbo.UsuarioSistema u ON u.UsuarioId=s.UsuarioId
     WHERE s.TokenHash=@hash AND u.Activo=1 AND u.EliminadoEnUTC IS NULL AND s.ExpiraEn>SYSUTCDATETIME()
-    AND s.UltimoAccesoEn>DATEADD(minute,-30,SYSUTCDATETIME());`)).recordset[0] || null;
+    AND s.UltimoAccesoEn>DATEADD(minute,-30,SYSUTCDATETIME());
+    SELECT id,name,username,role,active FROM @matched;`)).recordset[0] || null;
 }
 async function removeSession(tokenHash) {
   const sql = database.getSql(), req = await request();
   await req.input('hash', sql.Char(64), tokenHash).query('DELETE FROM dbo.SesionUsuario WHERE TokenHash=@hash;');
 }
-module.exports = { hasUsers, findUser, users, userById, activeAdministrators, userTransaction, removeUser, createUser, bootstrap, createSession, findSession, removeSession };
+module.exports = { hasUsers, findUser, users, userById, activeAdministrators, userTransaction, removeUser, updateUser, changePassword, setActive, revokeSessions, resumeLeader, createUser, bootstrap, createSession, findSession, removeSession };

@@ -9,6 +9,11 @@ function signedIn(req, res, result, status = 200, destination) {
   res.cookie('sacop_session', result.token, { ...cookieOptions(req), maxAge: 8 * 60 * 60 * 1000 });
   res.status(status); return data(res, { user: result.user, csrfToken: result.csrfToken, destination: destination || (result.user.role === 'lideres-linea' ? '/avances.html' : '/ordenes.html') });
 }
+async function accountUpdated(req, res, action) {
+  const result = await action(req.params.id, req.body, req.auth.user);
+  if (result.reauthenticate) res.clearCookie('sacop_session', cookieOptions(req));
+  return data(res, result);
+}
 module.exports = {
   session: wrap(async (req, res) => data(res, { ...((await service.session(cookie(req))) || { user: null, csrfToken: null }), serverTime: new Date().toISOString() })),
   bootstrapStatus: wrap(async (_req, res) => data(res, { required: !(await repository.hasUsers()) })),
@@ -17,5 +22,8 @@ module.exports = {
   logout: wrap(async (req, res) => { await service.logout(cookie(req)); res.clearCookie('sacop_session', cookieOptions(req)); data(res, { signedOut: true }); }),
   users: wrap(async (_req, res) => data(res, await service.users())),
   createUser: wrap(async (req, res) => { res.status(201); data(res, await service.createUser(req.body)); }),
+  updateUser: wrap((req, res) => accountUpdated(req, res, service.updateUser)),
+  changePassword: wrap((req, res) => accountUpdated(req, res, service.changePassword)),
+  setActive: wrap((req, res) => accountUpdated(req, res, service.setActive)),
   removeUser: wrap(async (req, res) => data(res, await service.removeUser(req.params.id, req.auth.user)))
 };

@@ -12,11 +12,13 @@
   <link rel="stylesheet" href="/css/progress.css">
   <link rel="stylesheet" href="/css/production-progress.css">
   <link rel="stylesheet" href="/css/shift.css">
+  <link rel="stylesheet" href="/css/capture-reminders.css">
   <script defer src="/js/common.js"></script>
   <script defer src="/js/ui.js"></script>
   <script defer src="/js/shift-tools.js"></script>
   <script defer src="/js/production-progress.js"></script>
   <script defer src="/js/progress.js"></script>
+  <script defer src="/js/capture-reminders.js"></script>
 </head>
 <body data-page="progress">
   <a class="visually-hidden-focusable" href="#main">Saltar al contenido</a>
@@ -26,6 +28,11 @@
       <div><p class="eyebrow">Producción · Seguimiento diario</p><h1>Avance de producción</h1><p class="page-subtitle mb-0">Totales acumulados por operación, orden y módulo. Cada día tiene sus propios cortes.</p></div>
       <div class="d-flex gap-2 flex-wrap"><button id="progress-calendar" type="button" class="btn btn-outline-primary" hidden><i class="bi bi-calendar3 me-2" aria-hidden="true"></i>Jornada y bihorarios</button><button id="progress-refresh" type="button" class="btn btn-outline-secondary"><i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>Actualizar</button></div>
     </div>
+    <div id="capture-reminder-announcement" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+    <aside id="capture-reminders" class="capture-reminders" aria-label="Avisos de tus bihorarios" hidden>
+      <div id="capture-reminder-list"></div>
+      <p id="capture-reminder-status" class="capture-reminder-status" role="status" hidden></p>
+    </aside>
     <div id="feedback" role="status" hidden></div>
     <div id="progress-empty" class="alert alert-info" hidden></div>
     <div class="progress-view-tabs" role="tablist" aria-label="Seguimiento de producción">

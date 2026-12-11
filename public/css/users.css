@@ -1,0 +1,6 @@
+.user-management-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:210px;max-width:260px}
+.user-management-actions .btn{white-space:nowrap;text-align:left}
+.user-management-actions .btn-outline-warning{--bs-btn-color:#96620b;--bs-btn-border-color:#e4ce9f;--bs-btn-hover-color:#6b4609;--bs-btn-hover-bg:#fff1cf;--bs-btn-hover-border-color:#d7b874}
+#users-list .table td{vertical-align:middle}
+.sacop-dialog .modal-header{position:sticky;top:0;z-index:1;background:#fff}
+.sacop-dialog .modal-footer{position:sticky;bottom:0;z-index:1}

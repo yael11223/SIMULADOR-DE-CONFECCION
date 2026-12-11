@@ -12,6 +12,19 @@ async function hasCalendar(dayId, scope) {
   const req=await request(scope);id(req,'day',dayId);
   return (await req.query('SELECT TOP(1) 1 AS present FROM dbo.CalendarioProduccion WHERE JornadaId=@day;')).recordset.length>0;
 }
+async function calendarUsage(dayId, date, scope) {
+  const result = await (await dated(dayId, date, scope)).query(`SELECT CONVERT(varchar(20),p.CorteId) AS id,p.Numero AS number,
+    CONVERT(varchar(33),p.AperturaUTC,126)+'Z' AS opensAt,CONVERT(varchar(33),p.CierreUTC,126)+'Z' AS closesAt,
+    (SELECT COUNT(*) FROM dbo.CapturaProduccion c WHERE c.CorteId=p.CorteId) AS captures,
+    (SELECT COUNT(*) FROM dbo.AlertaCorteProduccion a WHERE a.CorteId=p.CorteId) AS alerts
+    FROM dbo.CorteProduccion p WHERE p.JornadaId=@day AND p.FechaCaptura=@date ORDER BY p.Numero;
+    SELECT COUNT(*) AS reports FROM dbo.ResumenFinJornada WHERE JornadaId=@day AND Fecha=@date;`);
+  return { periods: result.recordsets[0], reports: Number(result.recordsets[1][0].reports) };
+}
+async function deleteCalendar(dayId, date, scope) {
+  await (await dated(dayId, date, scope)).query(`DELETE FROM dbo.CorteProduccion WHERE JornadaId=@day AND FechaCaptura=@date;
+    DELETE FROM dbo.CalendarioProduccion WHERE JornadaId=@day AND Fecha=@date;`);
+}
 async function saveCalendar(dayId, date, config, userId, scope) {
   const req = await dated(dayId, date, scope); id(req, 'user', userId); req.input('json', database.getSql().NVarChar(database.getSql().MAX), JSON.stringify(config));
   await req.query(`UPDATE dbo.CalendarioProduccion SET ConfiguracionJSON=@json,Version=Version+1,UsuarioId=@user,ActualizadoEnUTC=SYSUTCDATETIME() WHERE JornadaId=@day AND Fecha=@date;
@@ -69,4 +82,4 @@ async function readDayReport(reportId, userId, scope) {
   const req = await request(scope); id(req, 'report', reportId); id(req, 'user', userId);
   await req.query('IF EXISTS(SELECT 1 FROM dbo.ResumenFinJornada WHERE ResumenId=@report) AND NOT EXISTS(SELECT 1 FROM dbo.LecturaResumenFinJornada WHERE ResumenId=@report AND UsuarioId=@user) INSERT dbo.LecturaResumenFinJornada(ResumenId,UsuarioId) VALUES(@report,@user);');
 }
-module.exports = { calendar, hasCalendar, saveCalendar, replacePeriods, normalizeLabor, deadlines, saveDeadline, closures, closeOrder, dayReport, saveDayReport, dayReports, readDayReport };
+module.exports = { calendar, hasCalendar, calendarUsage, deleteCalendar, saveCalendar, replacePeriods, normalizeLabor, deadlines, saveDeadline, closures, closeOrder, dayReport, saveDayReport, dayReports, readDayReport };

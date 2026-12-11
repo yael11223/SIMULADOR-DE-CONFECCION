@@ -1,0 +1,12 @@
+.capture-reminders[hidden],.capture-reminders [hidden]{display:none!important}
+.capture-reminders{position:sticky;top:88px;z-index:1015;margin-bottom:22px;max-height:min(360px,45dvh);overflow:auto;border-radius:10px;box-shadow:0 7px 22px #283b5010;scrollbar-width:thin}
+#capture-reminder-list{display:grid;gap:8px}
+.capture-reminder{display:flex;align-items:center;gap:14px;padding:17px 20px;border:1px solid #ead1a0;border-left:4px solid #c28b25;border-radius:10px;background:#fff8e9;color:#70521d}
+.capture-reminder-icon{display:grid;place-items:center;flex-shrink:0;width:40px;height:40px;border-radius:12px;background:#fbecc8;font-size:1.25rem}
+.capture-reminder-copy{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0;overflow-wrap:anywhere}.capture-reminder-copy strong{font-size:.88rem}.capture-reminder-copy>span{font-size:.77rem;font-weight:600}.capture-reminder-copy small{font-size:.68rem;line-height:1.6}
+.capture-reminder-action{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0}.capture-reminder-countdown{font-variant-numeric:tabular-nums;font-size:.82rem;font-weight:750;white-space:nowrap}
+.capture-reminder .btn{border:1px solid #d9b46f;color:#795719;background:#fffcf5}.capture-reminder .btn:hover{background:#fbeac4;color:#624515}
+.capture-reminder[data-state=open]{background:#effaf4;border-color:#a3d7ba;border-left-color:#23835b;color:#216347}.capture-reminder[data-state=open] .capture-reminder-icon{background:#daf1e3}.capture-reminder[data-state=open] .btn{background:#fff;border-color:#96c9ae;color:#216347}
+.capture-reminder-status{margin:0;padding:12px 16px;background:#fff8e9;color:#7e6129;border:1px solid #ead1a0;border-radius:8px;font-size:.75rem;line-height:1.6}
+.progress-page:has(#capture-reminders:not([hidden])) #progress-workspace{scroll-margin-top:260px}
+@media(max-width:720px){.capture-reminders{top:74px;margin-bottom:16px}.capture-reminder{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;padding:14px}.capture-reminder-icon{width:30px;height:30px;border-radius:9px;font-size:1rem}.capture-reminder-copy strong{font-size:.83rem}.capture-reminder-copy>span{font-size:.73rem}.capture-reminder-copy small{font-size:.64rem}.capture-reminder-action{grid-column:2;flex-direction:row;align-items:center;justify-content:space-between;gap:8px}.capture-reminder-countdown{font-size:.74rem}.capture-reminder .btn{font-size:.66rem}}

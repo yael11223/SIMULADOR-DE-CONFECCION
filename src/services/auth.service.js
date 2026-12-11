@@ -16,7 +16,8 @@ async function session(token) {
 }
 async function openSession(user, previousToken, scope) {
   const token = randomBytes(32).toString('base64url');
-  await repository.createSession(user.id, fingerprint(token), scope);
+  try { await repository.createSession(user.id, fingerprint(token), scope, { role: user.role, username: user.username, passwordHash: user.passwordHash || null }); }
+  catch (error) { if (error.number === 50002) throw failure(401, 'Los datos de acceso cambiaron. Inicia sesión nuevamente.'); throw error; }
   // Rotate an existing browser session after every successful sign-in.
   if (previousToken && !scope && /^[a-zA-Z0-9_-]{43}$/.test(previousToken)) await repository.removeSession(fingerprint(previousToken));
   return { token, user: publicUser(user), csrfToken: csrf(token) };
@@ -46,6 +47,58 @@ async function createUser(input) {
 async function logout(token) {
   if (token && /^[a-zA-Z0-9_-]{43}$/.test(token)) await repository.removeSession(fingerprint(token));
 }
+function requireAdministrator(actor) {
+  if (actor?.role !== 'admin') throw failure(403, 'Solo el Administrador puede modificar las cuentas de acceso.');
+}
+async function manageUser(userId, actor, action) {
+  requireAdministrator(actor); userId = integer(userId, 'Usuario');
+  return repository.userTransaction(async scope => {
+    const current = await repository.userById(actor.id, scope);
+    if (!current?.active || current.role !== 'admin') throw failure(403, 'Tu cuenta ya no tiene permiso para modificar usuarios.');
+    const user = await repository.userById(userId, scope);
+    if (!user) throw failure(404, 'El usuario ya no existe o fue eliminado.');
+    return action(user, scope);
+  });
+}
+async function updateUser(userId, input, actor) {
+  requireAdministrator(actor); const value = validate.profile(input);
+  try {
+    return await manageUser(userId, actor, async (user, scope) => {
+      if (user.role !== value.role && user.role === 'admin' && user.active && await repository.activeAdministrators(scope) <= 1) throw failure(409, 'Debe conservarse al menos un administrador activo.');
+      if (user.id === String(actor.id) && user.role !== value.role) throw failure(409, 'No puedes cambiar el rol de tu propia cuenta de administrador.');
+      const sessionsRevoked = user.username !== value.username || user.role !== value.role;
+      await repository.updateUser(user.id, value, scope);
+      if (sessionsRevoked) await repository.revokeSessions(user.id, scope);
+      if (user.active && value.role === 'lideres-linea' && user.role !== value.role) await repository.resumeLeader(user.id, scope);
+      return { user: publicUser({ ...user, ...value }), sessionsRevoked, reauthenticate: sessionsRevoked && user.id === String(actor.id) };
+    });
+  } catch (error) {
+    if ([2601, 2627].includes(error.number)) throw failure(409, 'Ese nombre de usuario ya está registrado o reservado.');
+    throw error;
+  }
+}
+async function changePassword(userId, input, actor) {
+  requireAdministrator(actor); userId = integer(userId, 'Usuario');
+  const value = validate.passwordChange(input), passwordHash = await passwords.hash(value.password);
+  return manageUser(userId, actor, async (user, scope) => {
+    await repository.changePassword(user.id, passwordHash, scope);
+    await repository.revokeSessions(user.id, scope);
+    return { user: publicUser(user), sessionsRevoked: true, reauthenticate: user.id === String(actor.id) };
+  });
+}
+async function setActive(userId, input, actor) {
+  requireAdministrator(actor); const value = validate.status(input);
+  return manageUser(userId, actor, async (user, scope) => {
+    if (!value.active && user.active && user.role === 'admin' && await repository.activeAdministrators(scope) <= 1) throw failure(409, 'Debe conservarse al menos un administrador activo.');
+    if (!value.active && user.id === String(actor.id)) throw failure(409, 'No puedes desactivar tu propia cuenta de administrador.');
+    await repository.setActive(user.id, value.active, scope);
+    // Reactivation never restores previous sessions; a new sign-in is required.
+    const sessionsRevoked = !value.active || user.active !== value.active;
+    if (sessionsRevoked) await repository.revokeSessions(user.id, scope);
+    if (value.active && !user.active && user.role === 'lideres-linea') await repository.resumeLeader(user.id, scope);
+    return { user: publicUser({ ...user, active: value.active }), sessionsRevoked, reauthenticate: false };
+  });
+}
 async function removeUser(userId, actor) {
   if (actor?.role !== 'admin') throw failure(403, 'Solo el administrador puede eliminar usuarios.');
   userId = integer(userId, 'Usuario');
@@ -60,4 +113,4 @@ async function removeUser(userId, actor) {
     return { id: userId, name: user.name, removed: true };
   });
 }
-module.exports = { session, login, bootstrap, createUser, removeUser, logout, users: async () => (await repository.users()).map(publicUser) };
+module.exports = { session, login, bootstrap, createUser, removeUser, updateUser, changePassword, setActive, logout, users: async () => (await repository.users()).map(row => ({ ...publicUser(row), online: Boolean(row.active && row.online), lastSeenAt: row.lastSeenAt || null })) };
