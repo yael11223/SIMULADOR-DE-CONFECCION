@@ -212,6 +212,7 @@
   },{once:true});
   render();return{receive};
  }
+ const renderedTables=new WeakMap();
  function grid(target,{columns,rows,caption,pageSize=15,preservePage=false}){
   const container=typeof target==='string'?document.getElementById(target):target,sizes=[...new Set([15,30,60,pageSize])].filter(value=>Number.isInteger(value)&&value>0).sort((a,b)=>a-b),storageKey=container.id?'sacop-grid-page-size:'+location.pathname+':'+container.id:null;
   let storedSize;try{if(storageKey)storedSize=Number(localStorage.getItem(storageKey));}catch{}
@@ -225,7 +226,13 @@
   for(const value of sizes)if(![...selector.options].some(option=>option.value===String(value)))selector.add(new Option(String(value),String(value)));
   const render=()=>{
    const pages=Math.max(1,Math.ceil(rows.length/size));page=Math.max(1,Math.min(Number.isInteger(page)?page:1,pages));container.dataset.gridPage=String(page);container.dataset.gridSize=String(size);
-   body.innerHTML=S.table(columns,rows.slice((page-1)*size,page*size),caption);info.textContent=rows.length+' registros · Página '+page+' de '+pages;previous.disabled=page===1;next.disabled=page===pages;
+   const html=S.table(columns,rows.slice((page-1)*size,page*size),caption);
+   if(renderedTables.get(body)!==html){
+    const scroller=body.querySelector('.table-responsive'),left=scroller?.scrollLeft||0,top=scroller?.scrollTop||0,focused=scroller&&document.activeElement===scroller;
+    body.innerHTML=html;renderedTables.set(body,html);
+    if(preservePage&&scroller){const replacement=body.querySelector('.table-responsive');if(replacement){replacement.scrollLeft=left;replacement.scrollTop=top;if(focused)replacement.focus({preventScroll:true});}}
+   }
+   info.textContent=rows.length+' registros · Página '+page+' de '+pages;previous.disabled=page===1;next.disabled=page===pages;
    // Keep the native select attached and leave its pending choice alone while open.
    if(document.activeElement!==selector)selector.value=String(size);
   };

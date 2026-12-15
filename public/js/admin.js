@@ -290,6 +290,7 @@
    const id=currentStyleId,request=styleRequest;
    const [records,freshStyle]=await Promise.all([S.api('/api/admin/data'),page==='style'&&id?S.api('/api/admin/styles/'+id+'/operations'):null]);
    if(document.querySelector('dialog[open]')||page==='style'&&(id!==currentStyleId||request!==styleRequest)){refreshPending=true;return;}
+   if(JSON.stringify(records)===JSON.stringify(data)&&(!freshStyle||JSON.stringify(freshStyle)===JSON.stringify(detail)))return;
    data=records;
    if(page==='style'&&detail&&freshStyle){
     if(!dirty&&!selected.size){draft=freshStyle.rows.filter(row=>row.Activo).map(row=>({...row}));removedStyleRows.clear();}

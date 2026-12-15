@@ -9,8 +9,10 @@
   const draftKey = row => draftPrefix() + rowKey(row);
   const quantity = value => value == null ? '—' : S.number(value, 0);
   const statusText = (row, state) => row.expected === 0 ? 'Sin operaciones' : state === 'PENDIENTE' ? 'Próximamente' : row.complete ? 'Captura completa' : state === 'ABIERTO' ? 'Abierto para capturar' : row.reported ? 'Captura incompleta' : 'Sin captura';
+  const signature = ({ serverTime, ...value }) => JSON.stringify(value);
   let metadata, data, selected = null, selectedLine = null, offset = 0, busy = false, loading = false, generation = 0, view = 'captures', alerts = [], currentDate = null, followToday = true;
   const drafts = new Map();
+  let backgroundLoading = false;
   let productionViewKey = null;
   const mobile = window.matchMedia?.('(max-width: 720px)');
   const now = () => Date.now() + offset;
@@ -27,7 +29,7 @@
 
   function renderProduction() {
     if (!data?.progress || !period()) return;
-    const revision = data.serverTime + ':' + selected + ':' + data.periods.map(periodState).join(':');
+    const revision = selected + ':' + data.periods.map(periodState).join(':');
     if (revision === productionViewKey) return;
     productionViewKey = revision;
     const cut = productionCut(data.progress), state = periodState(period());
@@ -101,7 +103,8 @@
     ], rows, 'Avance acumulado de las operaciones activas del módulo');
     tick();
   }
-  function render() {
+  function render({ preserveScroll = false } = {}) {
+    const scheduleLeft = $('progress-schedule').scrollLeft, scroller = $('progress-operations').querySelector('.table-responsive'), left = scroller?.scrollLeft || 0, top = scroller?.scrollTop || 0;
     productionViewKey = null;
     renderLines(); renderSchedule(); const current = period(); $('progress-workspace').hidden = !current;
     if (!current) return;
@@ -113,6 +116,11 @@
     $('progress-line-warning').textContent = data.unassignedLineCount ? 'Hay ' + data.unassignedLineCount + ' operaciones del módulo que necesitan una línea definida en su orden antes de capturarse.' : '';
     $('progress-schedule-note').textContent = data.calendar ? 'Jornada: 07:00–19:00 · 675 minutos netos · Comida del módulo: ' + (data.calendar.meals.find(row=>row.moduleId===data.moduleId)?.time||'Por definir') + ' (30 min) · Descanso común: ' + data.calendar.breakTime + ' (15 min). Ventanas de captura de 10 minutos. Cierre final: 19:00–19:10.' : data.scheduleReady ? 'Horario anterior conservado. Solicita al Coordinador de área publicar la jornada de 07:00–19:00 y los descansos. Las capturas existentes se conservan.' : 'Horario pendiente: el Coordinador de área debe publicar los bihorarios, la comida de cada módulo y el descanso común.';
     renderOperations();
+    if (preserveScroll) {
+      $('progress-schedule').scrollLeft = scheduleLeft;
+      const replacement = $('progress-operations').querySelector('.table-responsive');
+      if (replacement) { replacement.scrollLeft = left; replacement.scrollTop = top; }
+    }
   }
   function tick() {
     const actual = calendar.format(new Date(now()));
@@ -134,9 +142,11 @@
     renderLineDrafts();
     document.querySelectorAll('[data-period]').forEach(node => { const row = data.periods.find(row => String(row.number) === node.dataset.period), state = periodState(row); node.dataset.state = state; node.disabled = busy; node.querySelector('.progress-cut-state').textContent = statusText(row, state); });
   }
-  async function loadContext() {
+  const refreshBlocked = () => Boolean(document.hidden || busy || loading || drafts.size || document.querySelector('dialog[open]') || document.activeElement?.matches('input, select, textarea, [contenteditable="true"]'));
+  async function loadContext({ background = false } = {}) {
     const version = ++generation;
-    loading = true; tick(); renderLines();
+    loading = !background;
+    if (!background) { tick(); renderLines(); }
     try {
       if (!metadata.days.length || !metadata.modules.length || !metadata.lines.length || !metadata.assigned) {
         data = null; renderLines(); renderSchedule(); $('progress-workspace').hidden = true; return;
@@ -145,26 +155,32 @@
       if (selectedLine) params.set('lineId', selectedLine);
       const result = await S.api('/api/progress/context?' + params);
       if (version !== generation) return;
-      data = result; selectedLine = result.lineId; syncClock(data.serverTime);
+      syncClock(result.serverTime);
+      // A leader may start typing while the request is still in flight.
+      if (background && (view !== 'captures' || refreshBlocked())) return;
+      const changed = !data || signature(data) !== signature(result);
+      data = result; selectedLine = result.lineId;
       if (!data.periods.some(row => row.number === selected)) selected = data.periods.find(row => row.state === 'ABIERTO')?.number ?? data.periods.filter(row => row.state === 'CERRADO').at(-1)?.number ?? data.periods[0]?.number;
-      render();
+      if (!background || changed) render({ preserveScroll: background });
     } finally { if (version === generation) { loading = false; tick(); renderLineDrafts(); } }
   }
-  async function loadAlerts() {
+  async function loadAlerts({ background = false } = {}) {
     if (!metadata?.receivesAlerts) return;
-    const result = await S.api('/api/progress/alerts?date=' + encodeURIComponent($('progress-date').value)); alerts = result.rows;
+    const result = await S.api('/api/progress/alerts?date=' + encodeURIComponent($('progress-date').value));
+    if (background && (view !== 'alerts' || refreshBlocked())) return;
+    alerts = result.rows;
     $('progress-alert-count').textContent = String(result.unread); $('progress-alert-count').hidden = !result.unread;
     $('alerts-read').disabled = !result.unread;
     $('alerts-explanation').textContent = (await S.sessionReady).user.role === 'admin' ? 'Recibes alertas a partir de la tercera falta de captura de cada líder en el día.' : 'Recibes cada falta de captura. Desde la tercera del líder en el día también se notifica al Administrador.';
-    renderAlertRows();
+    renderAlertRows({ preservePage: background });
     await S.shiftTools.renderReports($('day-end-reports'),$('progress-date').value);
   }
-  function renderAlertRows() {
+  function renderAlertRows({ preservePage = false } = {}) {
     if (mobile?.matches) {
       $('progress-alerts').innerHTML = alerts.length ? '<div class="progress-operation-cards">' + alerts.map(row => '<article class="progress-operation-card"><div class="progress-card-order"><strong>' + e(row.moduleName) + '</strong><span>' + (row.seen ? 'Leída' : '<span class="progress-alert-new">Nueva</span>') + '</span></div><h3>' + e(row.leaderName) + '</h3><p class="small mb-2">' + e(label({ number: row.periodNumber, final: row.final })) + ' · ' + e(time.format(new Date(row.opensAt))) + '–' + e(time.format(new Date(row.closesAt))) + '</p><p class="progress-cell-note">Falta ' + e(row.ordinal) + ' del día · ' + e(row.missing.length) + ' operaciones pendientes.' + (row.escalated ? ' Notificada también al Administrador.' : '') + '</p><button type="button" class="btn btn-sm btn-outline-secondary mt-3" data-alert-details="' + e(row.id) + '">Ver operaciones pendientes</button></article>').join('') + '</div>' : S.empty('No hay alertas para tu perfil en esta fecha.');
       return;
     }
-    S.ui.grid('progress-alerts', { caption: 'Alertas de captura de la fecha seleccionada', rows: alerts, columns: [
+    S.ui.grid('progress-alerts', { caption: 'Alertas de captura de la fecha seleccionada', rows: alerts, preservePage, columns: [
       { label: 'Líder / módulo', render: row => '<strong>' + e(row.leaderName) + '</strong><span class="progress-operation-meta">' + e(row.moduleName) + '</span>' },
       { label: 'Corte', render: row => e(label({ number: row.periodNumber, final: row.final })) + '<span class="progress-operation-meta">' + e(time.format(new Date(row.opensAt))) + '–' + e(time.format(new Date(row.closesAt))) + '</span>' },
       { label: 'Falta del día', render: row => '<strong>' + e(row.ordinal) + '</strong>' + (row.escalated ? '<span class="progress-cell-note">Notificada también al Administrador</span>' : '') },
@@ -174,6 +190,13 @@
     ] });
   }
   async function load() { if (view === 'alerts') await loadAlerts(); else await loadContext(); }
+  async function refresh() {
+    if (backgroundLoading || refreshBlocked()) return;
+    backgroundLoading = true;
+    try { if (view === 'alerts') await loadAlerts({ background: true }); else await loadContext({ background: true }); }
+    catch { /* The connection indicator reports failures; keep the current view and drafts. */ }
+    finally { backgroundLoading = false; }
+  }
   function setView(next) {
     view = next === 'alerts' && metadata?.receivesAlerts ? 'alerts' : 'captures';
     renderDate(); followToday = $('progress-date').value === currentDate;
@@ -259,6 +282,6 @@
   S.ready = action(async () => {
     await S.sessionReady; view = query.get('view') === 'alerts' ? 'alerts' : 'captures'; await loadMetadata();
     if (view === 'alerts') await setView(view); else await loadContext();
-    setInterval(tick, 1000); setInterval(() => { if (!document.hidden && !busy && !loading && !drafts.size && !document.activeElement?.matches('[data-progress-quantity]')) action(load); }, 30000);
+    setInterval(tick, 1000); setInterval(refresh, 30000);
   });
 })();

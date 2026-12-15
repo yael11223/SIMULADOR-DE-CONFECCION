@@ -3,12 +3,13 @@
   const roles = { admin: 'Administrador', administrativos: 'Coordinador de área', ingenieria: 'Ingeniería', 'lideres-linea': 'Líderes de línea' };
   let users = [], currentUserId = null, currentSession = null, refreshing = false;
   const activity = value => value ? new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', dateStyle: 'short', timeStyle: 'short' }).format(new Date(value)) : 'Sin sesión activa';
-  function render() {
+  function render({ preservePage = false } = {}) {
     const text = S.normalize($('user-search').value), role = $('user-role-filter').value, connection = $('user-connection-filter').value, state = $('user-status-filter').value;
     const filtered = users.filter(user => (!role || user.role === role) && (!connection || Boolean(user.online) === (connection === 'online')) && (!state || Boolean(user.active) === (state === 'active')) && S.normalize(user.name + ' ' + user.username).includes(text));
     $('user-presence-summary').textContent = users.filter(user => user.online).length + ' usuarios en línea · Actualización cada 30 segundos.';
     $('user-stats').innerHTML = Object.entries(roles).map(([key, label]) => '<div class="stat-card"><span class="stat-icon"><i class="bi bi-' + (key === 'admin' ? 'shield-lock' : key === 'ingenieria' ? 'gear-wide-connected' : key === 'lideres-linea' ? 'diagram-3' : 'briefcase') + '" aria-hidden="true"></i></span><div><span>' + e(label) + '</span><strong>' + users.filter(user => user.role === key).length + '</strong></div></div>').join('');
     S.ui.grid('users-list', {
+      preservePage,
       caption: 'Cuentas de acceso al sistema', rows: filtered,
       columns: [
         { label: 'Persona', render: user => '<strong>' + e(user.name) + '</strong>' },
@@ -26,7 +27,7 @@
       ]
     });
   }
-  async function load() { if (refreshing) return; refreshing = true; if ($('refresh-users')) $('refresh-users').disabled = true; try { users = await S.api('/api/auth/users'); render(); } finally { refreshing = false; if ($('refresh-users')) $('refresh-users').disabled = false; } }
+  async function load({ background = false } = {}) { if (refreshing) return; refreshing = true; if ($('refresh-users')) $('refresh-users').disabled = true; try { const result = await S.api('/api/auth/users'); if (background && (document.hidden || document.querySelector('dialog[open]') || document.activeElement?.matches('input, select, textarea'))) return; users = result; render({ preservePage: background }); } finally { refreshing = false; if ($('refresh-users')) $('refresh-users').disabled = false; } }
   $('user-search').addEventListener('input', render);
   $('user-role-filter').addEventListener('change', render);
   $('user-connection-filter').addEventListener('change', render);
@@ -162,7 +163,7 @@
       currentUserId = String(session.user.id);
       currentSession = session;
       await load();
-      setInterval(() => { if (!document.hidden && !document.querySelector('dialog') && !document.activeElement?.matches('input, select')) load().catch(() => {}); }, 30000);
+      setInterval(() => { if (!document.hidden && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, select, textarea')) load({ background: true }).catch(() => {}); }, 30000);
     } catch (error) { $('new-user').disabled = true; S.message(error.message); }
   })();
 })();

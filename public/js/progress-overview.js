@@ -5,9 +5,10 @@
   const statuses = { PENDIENTE: 'Próximo corte', SIN_CAPTURA: 'Sin captura', PARCIAL: 'Captura parcial', SIN_CORTE_ANTERIOR: 'Falta el corte anterior', SIN_OPERACIONES: 'Sin operaciones' };
   const latest = P.latest;
   const signed = (value, suffix) => value == null ? 'Por definir' : (Number(value) > 0 ? '+' : '') + S.number(value, 2) + suffix;
+  const signature = ({ serverTime, ...value }) => JSON.stringify(value);
 
   function mount(root) {
-    let dayId = null, lineId = null, moduleId = null, operationKey = '', data = null, lines = [], loading = false, generation = 0;
+    let dayId = null, lineId = null, moduleId = null, operationKey = '', data = null, lines = [], loading = false, refreshing = false, generation = 0;
     const $ = name => root.querySelector('[data-overview="' + name + '"]');
     root.innerHTML = '<div class="production-overview-heading"><div><p class="eyebrow mb-1">Seguimiento de hoy</p><h2 class="section-title mb-1">Avance de producción</h2><p data-overview="date" class="small muted mb-0">Fecha automática · Hora de Ciudad de México</p></div><div class="production-overview-actions"><button data-overview="refresh" class="btn btn-sm btn-outline-secondary" type="button"><i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Actualizar</button><button data-overview="toggle" class="btn btn-sm btn-link" type="button" aria-expanded="true" aria-controls="production-overview-body">Contraer</button></div></div>' +
       '<div id="production-overview-body" data-overview="body"><div data-overview="lines" class="production-overview-lines" role="tablist" aria-label="Línea del avance de producción"></div><p data-overview="message" class="production-overview-message" role="status"></p><div data-overview="content" hidden><div data-overview="modules" class="production-module-cards" role="tablist" aria-label="Módulo del avance de producción"></div><div class="production-chart-heading"><div><h3 data-overview="title"></h3><p class="small muted mb-0">Compara lo producido en cada periodo con su meta de referencia.</p></div><a data-overview="captures" class="btn btn-sm btn-outline-primary">Ver capturas</a></div><div class="production-operation-filter"><label class="form-label" for="production-operation">Ver avance de</label><select data-overview="operation" id="production-operation" class="form-select"></select></div><div data-overview="metrics" class="production-period-metrics"></div><div class="production-chart-legend"><span><i class="production-legend-real" aria-hidden="true"></i>Producido en el periodo</span><span><i class="production-legend-target" aria-hidden="true"></i>Meta del periodo</span></div><div data-overview="chart" class="production-period-chart"></div><p data-overview="note" class="production-overview-note"></p><details class="production-period-details"><summary>Ver cifras por bihorario</summary><div data-overview="table"></div></details><p class="production-overview-note mt-3 mb-0">Actualización automática cada 30 segundos · Solo cantidades guardadas por los líderes.</p></div></div>';
@@ -59,23 +60,30 @@
         { label: 'Estado de producción', render: row => P.badge(row) }
       ], rows, 'Avance por bihorario de ' + module.name + ' en ' + S.lineName(data.lineName));
     }
-    async function load() {
-      const request = ++generation; data = null; $('content').hidden = true;
-      if (!dayId || !lineId) { loading = false; root.setAttribute('aria-busy', 'false'); renderLines(); $('refresh').disabled = true; message('Selecciona una jornada con líneas y órdenes para consultar el avance de hoy.'); return; }
-      loading = true; root.setAttribute('aria-busy', 'true'); $('refresh').disabled = true; renderLines(); message('Consultando el avance guardado de esta línea…');
+    const editing = () => Boolean(document.querySelector('dialog[open]') || root.contains(document.activeElement) && document.activeElement.matches('input, select, textarea, [contenteditable="true"]'));
+    async function load({ background = false } = {}) {
+      const request = ++generation; let changed = false;
+      // Keep the current view in place while refreshing the same day and line.
+      if (data?.dayId !== dayId || data?.lineId !== lineId) { data = null; $('content').hidden = true; }
+      if (!dayId || !lineId) { loading = false; refreshing = false; root.setAttribute('aria-busy', 'false'); renderLines(); $('refresh').disabled = true; message('Selecciona una jornada con líneas y órdenes para consultar el avance de hoy.'); return; }
+      refreshing = true; loading = !background; root.setAttribute('aria-busy', 'true'); $('refresh').disabled = true;
+      if (!background) renderLines();
+      if (!data) message('Consultando el avance guardado de esta línea…');
       try {
         const result = await S.api('/api/progress/overview?' + new URLSearchParams({ dayId, lineId }));
         if (request !== generation) return;
         if (!Array.isArray(result?.lines) || !Array.isArray(result?.modules)) throw Error('No fue posible obtener el avance de producción. Actualiza para intentar nuevamente.');
+        if (background && (document.hidden || $('body').hidden || editing())) return;
+        changed = !data || signature(data) !== signature(result);
         data = result; lines = result.lines; lineId = result.lineId;
         if (!data.modules.some(row => row.id === moduleId)) moduleId = data.modules.find(row => row.operationCount)?.id || data.modules[0]?.id;
         $('date').textContent = date.format(new Date(result.serverTime)) + ' · Hora de Ciudad de México';
         message(!data.active ? 'Este plan está inactivo. Se muestran las capturas guardadas de hoy.' : data.unassignedLineCount ? data.unassignedLineCount + ' operaciones necesitan una línea definida en su orden.' : '');
         $('content').hidden = !data.modules.length;
         if (!data.modules.length) message('No hay módulos activos para consultar.');
-        renderModules(); renderChart();
-      } catch (error) { if (request === generation) message(error.message, true); }
-      finally { if (request === generation) { loading = false; root.setAttribute('aria-busy', 'false'); $('refresh').disabled = false; renderLines(); } }
+        if (changed) { renderModules(); renderChart(); }
+      } catch (error) { if (request === generation && (!background || !data)) message(error.message, true); }
+      finally { if (request === generation) { loading = false; refreshing = false; root.setAttribute('aria-busy', 'false'); $('refresh').disabled = false; if (!background || changed) renderLines(); } }
     }
     root.addEventListener('click', event => {
       const line = event.target.closest('[data-overview-line]'), module = event.target.closest('[data-overview-module]');
@@ -83,9 +91,9 @@
       if (module && data && module.dataset.overviewModule !== moduleId) { moduleId = module.dataset.overviewModule; operationKey = ''; renderModules(); renderChart(); }
     });
     $('operation').addEventListener('change', () => { operationKey = $('operation').value; renderChart(); });
-    $('refresh').addEventListener('click', load);
+    $('refresh').addEventListener('click', () => load());
     $('toggle').addEventListener('click', () => { const hidden = !$('body').hidden; $('body').hidden = hidden; $('toggle').setAttribute('aria-expanded', String(!hidden)); $('toggle').textContent = hidden ? 'Mostrar avance' : 'Contraer'; });
-    setInterval(() => { if (!document.hidden && !$('body').hidden && dayId && lineId && !loading) load(); }, 30000);
+    setInterval(() => { if (!document.hidden && !$('body').hidden && dayId && lineId && !refreshing && !editing()) load({ background: true }); }, 30000);
     return { async setDay(snapshot) { dayId = snapshot?.day.id || null; lines = snapshot?.modules.filter(row => row.active) || []; if (!lines.some(row => row.id === lineId)) lineId = lines[0]?.id || null; await load(); } };
   }
   S.progressOverview = { mount };
