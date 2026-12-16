@@ -33,4 +33,11 @@ function readAlerts(value) {
   if (!Array.isArray(value.ids) || value.ids.length > 1000) throw failure('Selecciona las alertas que deseas marcar como leídas.');
   return [...new Set(value.ids.map(value => big(value)))];
 }
-module.exports = { selection, overview, moduleAssignment, capture, readAlerts };
+function lateCapture(value) {
+  object(value, ['dayId', 'date', 'moduleId', 'lineId', 'periodId', 'revision', 'reason']);
+  if (!value.moduleId || !value.lineId) throw failure('Selecciona el módulo y la línea que deseas autorizar.');
+  if (typeof value.revision !== 'string' || !/^[a-f0-9]{64}$/.test(value.revision)) throw failure('Actualiza las operaciones antes de autorizar.');
+  if (typeof value.reason !== 'string' || value.reason.trim().length < 3 || value.reason.trim().length > 500) throw failure('Indica un motivo de autorización de 3 a 500 caracteres.');
+  return { ...selection({ dayId: value.dayId, date: value.date, moduleId: value.moduleId, lineId: value.lineId }), periodId: big(value.periodId), revision: value.revision, reason: value.reason.trim() };
+}
+module.exports = { selection, overview, moduleAssignment, capture, readAlerts, lateCapture };

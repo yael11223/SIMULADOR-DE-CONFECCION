@@ -4,6 +4,7 @@ const same=(a,b)=>String(a)===String(b);
 const {createHash}=require('node:crypto'),validator=require('../validators/daily'),repository=require('../repositories/daily.repository');
 const operationCapacity=require('./operation-capacity.service');
 const workerImprovement=require('./worker-improvement.service');
+const queuedWorkload=require('./queued-workload.service');
 function otherWork(data,workerId,excludedRoute){
  let total=R(0);const orders=new Map(data.orders.filter(order=>order.active).map(order=>[order.id,order]));
  for(const route of data.routes.filter(route=>route.active&&route.id!==excludedRoute&&orders.has(route.orderId))){
@@ -33,7 +34,7 @@ function draftsFor(snapshot,items=[]){
 
 // This projection uses explicit habitual roles, not every registered ability.
 // It never persists quantities, routes, availability or minutes worked.
-function build(snapshot,records,payload={}){
+function activeProjection(snapshot,records,payload={}){
  object(payload,['dayId','minutesByWorker','operationsDraft']);const overrides=payload.minutesByWorker??[],drafts=draftsFor(snapshot,payload.operationsDraft);
  if(!Array.isArray(overrides)||overrides.length>10000)throw failure('Revisa los minutos por operario.');
  const seen=new Set(),minutes=new Map();
@@ -92,7 +93,7 @@ function build(snapshot,records,payload={}){
  const exact=(values,key)=>values.exact[key]?new Fraction(BigInt(values.exact[key].numerator),BigInt(values.exact[key].denominator)):null;
  for(const worker of result.workers){
   const keys=[...new Set(worker.operations.map(op=>op.orderId+':'+op.moduleId))],available=exact(worker.summary,'availableMinutes');
-  worker.lineLoads=keys.map(key=>{const rows=worker.operations.filter(op=>op.orderId+':'+op.moduleId===key),complete=rows.every(row=>row.metrics.adjustedMinutes!=null),known=sum(rows.map(row=>exact(row.metrics,'adjustedMinutes')).filter(v=>v!=null)),minutes=complete?known:null;return{orderId:rows[0].orderId,moduleId:rows[0].moduleId,moduleName:rows[0].moduleName,styleId:rows[0].styleId,styleCode:rows[0].styleCode,operationCount:rows.length,complete,metrics:metrics({adjustedMinutes:minutes,knownMinutes:known,pct:minutes&&available?.compare(0)>0?minutes.div(available).mul(100):null,knownPct:available?.compare(0)>0?known.div(available).mul(100):null})};});
+  worker.lineLoads=keys.map(key=>{const rows=worker.operations.filter(op=>op.orderId+':'+op.moduleId===key),complete=rows.every(row=>row.metrics.adjustedMinutes!=null),known=sum(rows.map(row=>exact(row.metrics,'adjustedMinutes')).filter(v=>v!=null)),minutes=complete?known:null;return{orderId:rows[0].orderId,poNumber:rows[0].poNumber??null,moduleId:rows[0].moduleId,moduleName:rows[0].moduleName,styleId:rows[0].styleId,styleCode:rows[0].styleCode,operationCount:rows.length,complete,metrics:metrics({adjustedMinutes:minutes,knownMinutes:known,pct:minutes&&available?.compare(0)>0?minutes.div(available).mul(100):null,knownPct:available?.compare(0)>0?known.div(available).mul(100):null})};});
  }
  // Keep the same daily availability for both lines. These values only split
  // the already calculated load; they do not create a second time budget.
@@ -117,9 +118,45 @@ function build(snapshot,records,payload={}){
  const capture={version:engine.VERSION,snapshot:data,request:{dayId:data.day.id,orderIds:[]}},revision=createHash('sha256').update(JSON.stringify(capture)).digest('hex');
  const output={result,operations,origins,proposals,revision,planning:true,note:'Carga de las órdenes activas con la distribución habitual. Cada persona conserva una sola jornada. Los cambios se calculan al momento y se guardan cuando pulsas Guardar análisis.'};Object.defineProperty(output,'capture',{value:capture});return output;
 }
+function build(snapshot,records,payload={}){
+ const pending=queuedWorkload.waitingOrders(snapshot);
+ if(!pending.length)return activeProjection(snapshot,records,payload);
+ object(payload,['dayId','minutesByWorker','operationsDraft']);draftsFor(queuedWorkload.planningSnapshot(snapshot),payload.operationsDraft);
+ const activeIds=new Set(snapshot.orders.filter(order=>order.active).map(order=>order.id));
+ const active=activeProjection(snapshot,records,{...payload,operationsDraft:(payload.operationsDraft||[]).filter(row=>activeIds.has(validator.big(row.orderId)))});
+ // Freeze the current habitual/manual distribution before projecting the queue.
+ const projected=activeProjection(queuedWorkload.planningSnapshot(active.capture.snapshot),records,payload);
+ queuedWorkload.decorate(active,projected,snapshot);active.forecast=projected;return active;
+}
 async function preview(payload){object(payload,['dayId','minutesByWorker','operationsDraft']);const snapshot=await daily.day(payload.dayId),records=await admin.data();return build(snapshot,records,payload);}
+async function savePreparation(payload,actor){
+ if(!['admin','administrativos','ingenieria'].includes(actor?.role))throw Object.assign(Error('Solo el Administrador, Coordinador de área e Ingeniería pueden preparar los operarios de una PO.'),{status:403});
+ object(payload,['input','orderId','revision']);const dayId=validator.big(payload.input?.dayId),orderId=validator.big(payload.orderId);
+ if(typeof payload.revision!=='string'||!/^[a-f0-9]{64}$/.test(payload.revision))throw failure('Actualiza la previsión antes de guardar la preparación.');
+ return require('./order-queue.service').transaction(dayId,async scope=>{
+  const current=await require('../repositories/progress.repository').user(actor.id,scope);
+  if(!current?.active||!['admin','administrativos','ingenieria'].includes(current.role))throw Object.assign(Error('Tu cuenta ya no puede preparar operarios de una PO.'),{status:403});
+  const snapshot=await repository.snapshot(dayId,scope);if(!snapshot)throw Object.assign(Error('La jornada ya no existe.'),{status:404});const order=snapshot.orders.find(row=>row.id===orderId);
+  if(!snapshot.day.active||!order?.waiting||order.active||order.closed)throw Object.assign(Error('La PO ya no está en espera. Actualiza para revisar su estado antes de guardar.'),{status:409});
+  if(!snapshot.styles.some(style=>style.id===order.styleId&&style.active))throw failure('Activa el estilo antes de preparar los operarios de esta PO.');
+  const records=await admin.data(scope),value=build(snapshot,records,payload.input);
+  if(value.forecast.revision!==payload.revision)throw Object.assign(Error('Las órdenes, habilidades o asignaciones cambiaron. Actualiza la previsión antes de guardar.'),{status:409});
+  const projection=value.forecast.capture.snapshot;
+  const items=projection.routes.filter(route=>route.active&&route.moduleId!=null&&route.orderId===orderId&&snapshot.operations.some(op=>op.id===route.styleOperationId&&op.active)).map(route=>({
+   orderId,styleOperationId:route.styleOperationId,moduleId:route.moduleId,
+   workers:projection.assignments.filter(row=>row.active&&row.routeId===route.id).map(row=>({workerId:row.workerId,units:row.units,active:true}))
+  }));
+  const prepared=draftsFor(queuedWorkload.planningSnapshot(snapshot),items);
+  for(const draft of prepared){
+   const previous=snapshot.routes.find(route=>route.active&&route.orderId===orderId&&route.styleOperationId===draft.styleOperationId),old=previous?snapshot.assignments.filter(row=>row.active&&row.routeId===previous.id):[];
+   const workers=[...draft.workers.map(row=>({...row,assignedMinutes:old.find(value=>value.workerId===row.workerId)?.assignedMinutes??null})),...old.filter(row=>!draft.workers.some(value=>value.workerId===row.workerId)).map(row=>({workerId:row.workerId,active:false}))];
+   await repository.saveAssignments(scope,orderId,[{...draft,workers,routeId:previous?.id,newRoute:!previous||previous.moduleId!==draft.moduleId}]);
+  }
+  return{saved:true,orderId,operationCount:prepared.length,message:'Preparación de PO guardada. Sus operarios se conservarán al activarse automáticamente.'};
+ });
+}
 async function balance(payload){
- object(payload,['input','orderId','styleOperationId','revision']);const orderId=validator.big(payload.orderId),stepId=integer(payload.styleOperationId),value=await preview(payload.input);if(value.revision!==payload.revision)throw Object.assign(new Error('Los datos cambiaron. Actualiza el cálculo antes de equilibrar.'),{status:409});
+ object(payload,['input','orderId','styleOperationId','revision']);const orderId=validator.big(payload.orderId),stepId=integer(payload.styleOperationId),full=await preview(payload.input),value=full.forecast?.queuedOrderIds.includes(orderId)?full.forecast:full;if(value.revision!==payload.revision)throw Object.assign(new Error('Los datos cambiaron. Actualiza el cálculo antes de equilibrar.'),{status:409});
  const data=value.capture.snapshot,order=data.orders.find(order=>order.active&&order.id===orderId),step=data.operations.find(step=>step.id===stepId&&step.styleId===order?.styleId),route=data.routes.find(route=>route.active&&route.orderId===orderId&&route.styleOperationId===stepId);
  if(!step||!route)throw failure('Selecciona una operación de la orden.');const sizing=operationCapacity.nominal({units:R(order.quantity).mul(step.repeats).decimal(),sam:step.sam,minutes:data.day.minutes});if(!sizing.required)throw failure('Al 100 % esta operación cabe en un puesto. No requiere repetición en paralelo.');
  const result=balanceTarget(data,order,step,route);if(result.status==='SIN_OPERARIOS')throw failure('Selecciona primero los operarios que realizarán esta operación.');if(result.status==='DATOS_PENDIENTES')throw failure('Completa las eficiencias y los otros repartos de estas personas para calcular su saldo.');
@@ -127,11 +164,11 @@ async function balance(payload){
 }
 async function save(payload){
  object(payload,['input','revision','confirmed']);if(payload.confirmed!==true)throw failure('Pulsa Guardar análisis para conservar este cálculo.');const dayId=validator.big(payload.input?.dayId);
- return repository.transaction(dayId,async scope=>{const snapshot=await repository.snapshot(dayId,scope),records=await admin.data(scope);if(!snapshot)throw failure('La jornada ya no está disponible.');const value=build(snapshot,records,payload.input);if(value.revision!==payload.revision)throw Object.assign(new Error('Los datos cambiaron. Actualiza el cálculo antes de guardar.'),{status:409});
+ return repository.transaction(dayId,async scope=>{const snapshot=await repository.snapshot(dayId,scope),records=await admin.data(scope);if(!snapshot)throw failure('La jornada ya no está disponible.');const value=build(snapshot,records,payload.input);if(!value.result.orders.length)throw failure('No hay PO activas para guardar un análisis. Utiliza Guardar preparación de PO.');if(value.revision!==payload.revision)throw Object.assign(new Error('Los datos cambiaron. Actualiza el cálculo antes de guardar.'),{status:409});
   const confirmed=[...(payload.input.operationsDraft||[])];for(const op of value.operations.filter(op=>op.balance?.appliedAutomatically)){if(confirmed.some(row=>same(row.orderId,op.orderId)&&same(row.styleOperationId,op.styleOperationId)))continue;confirmed.push({orderId:op.orderId,styleOperationId:op.styleOperationId,moduleId:op.moduleId,workers:op.assigned.map(person=>({workerId:person.workerId,units:person.units,active:true}))});}
   for(const draft of draftsFor(snapshot,confirmed)){const previous=snapshot.routes.find(r=>r.active&&r.orderId===draft.orderId&&r.styleOperationId===draft.styleOperationId),old=previous?snapshot.assignments.filter(a=>a.active&&a.routeId===previous.id):[],workers=[...draft.workers.map(w=>({...w,assignedMinutes:w.assignedMinutes===undefined?old.find(a=>a.workerId===w.workerId)?.assignedMinutes??null:w.assignedMinutes})),...old.filter(a=>!draft.workers.some(w=>w.workerId===a.workerId)).map(a=>({workerId:a.workerId,active:false}))];await repository.saveAssignments(scope,draft.orderId,[{...draft,workers,routeId:previous?.id,newRoute:!previous||previous.moduleId!==draft.moduleId}]);}
   const savedValue=confirmed.length?build(await repository.snapshot(dayId,scope),records,{dayId,minutesByWorker:payload.input.minutesByWorker}):value;
   const existing=await repository.existing(scope,savedValue.revision);return existing||repository.saveAnalysis(scope,savedValue.capture,savedValue.result,savedValue.revision);
  });
 }
-module.exports={build,preview,save,balance};
+module.exports={build,activeProjection,preview,save,savePreparation,balance};

@@ -11,7 +11,36 @@ Preparación trasero y Ensamble) y **Líneas** para los grupos que las ejecutan
 Para mantener la compatibilidad, se conservan las rutas de la API y los campos
 internos: AreaId identifica el módulo y ModuloId identifica la línea.
 
+En **Estilos**, el campo opcional **Marca** permite registrar hasta 100 caracteres.
+Está disponible al crear y editar estilos, en el listado, la búsqueda y el detalle
+del estilo. Los estilos anteriores quedan sin marca hasta que se capture su valor.
+La migración `018-style-brand.sql` añade `Estilo.Marca` conservando los registros
+y las operaciones relacionadas.
+
+Las operaciones incluyen la casilla **SAM por confirmar** al crearlas y editarlas,
+tanto desde Operaciones como desde un estilo. Conserva el SAM provisional y permite
+seguir calculando con él. La etiqueta se muestra en el catálogo, las rutas de
+estilo, las órdenes y las gráficas del operario; las estimaciones que lo utilizan
+se identifican como **provisionales**. En Operaciones, el filtro de SAM distingue
+**por confirmar**, **sin SAM** y **confirmados**. Después de revisar el valor,
+desmarca la casilla para confirmar su estado.
+
+Un SAM vacío mantiene los cálculos que lo requieren pendientes; la casilla no
+completa datos ni admite SAM de cero o negativos. La migración
+`019-operation-sam-confirmation.sql` añade `Operacion.SAMPorConfirmar` conservando
+los valores existentes. Las confirmaciones desde la edición con personal validan
+el valor y su estado juntos para detectar cambios concurrentes. Los análisis
+guardados conservan la indicación provisional de los datos utilizados en su momento.
+
 ## Instalación y ejecución
+
+Los buscadores permiten combinar palabras en cualquier orden, omitir acentos y
+usar espacios o guiones entre términos. También toleran un error de escritura en
+palabras de al menos cinco letras (incluido intercambiar dos letras contiguas).
+Por ejemplo, `trasera bolsa` encuentra `BOLSA TRASERA` y `costdos` encuentra
+`COSTADOS`. Todas las palabras deben coincidir; los códigos y números no reciben
+correcciones aproximadas. Se conservan los filtros de estado, módulo y línea,
+las selecciones pendientes y el acceso permitido a cada usuario.
 
 Requisitos: Node.js 24 o superior, npm y Microsoft SQL Server. La autenticación
 de Windows requiere el paquete opcional msnodesqlv8 y ODBC Driver 18 for SQL Server.
@@ -162,7 +191,8 @@ Cada cuenta incluye **Editar**, **Contraseña** y **Activar / Desactivar**:
 - **Desactivar** suspende el acceso inmediatamente y cierra sus sesiones.
   **Activar** permite iniciar sesión de nuevo, sin recuperar sesiones anteriores.
   Ambas acciones conservan las asignaciones y el historial de producción.
-- El filtro **Todos los estados** permite encontrar cuentas activas y desactivadas.
+- El filtro **Activas y desactivadas** muestra las cuentas registradas. **Cuentas
+  eliminadas** permite consultar las retiradas del sistema.
 
 Estas funciones están reservadas al Administrador y requieren CSRF también en las
 API: `PUT /api/auth/users/:id`, `PUT /api/auth/users/:id/password` y
@@ -186,6 +216,22 @@ de acceso permanece reservado. No se puede eliminar la propia cuenta ni dejar
 el sistema sin un administrador activo. Estas reglas se comprueban también en
 el servidor y se aplican en una transacción ante solicitudes simultáneas.
 
+Si al registrar un usuario aparece que su nombre ya existe pero no está en la
+lista habitual, revisa **Cuentas eliminadas**. La cuenta retirada conserva su
+identidad y su nombre de acceso para mantener el historial. El mensaje de registro
+identifica este caso, y distingue también una cuenta que solo está desactivada.
+El Administrador puede pulsar **Restaurar cuenta** y confirmar: se conserva la
+misma identidad, rol, contraseña e historial, y vuelve **desactivada y sin
+sesiones**. Antes de permitirle entrar, se pueden revisar sus datos y cambiar la
+contraseña. La activación sigue siendo una acción separada y explícita.
+
+`GET /api/auth/users?includeDeleted=true` y
+`POST /api/auth/users/:id/restore` están reservados al Administrador; restaurar
+requiere JSON vacío y CSRF. La transacción vuelve a comprobar que el administrador
+sigue activo. Restaurar no crea una cuenta nueva, no inicia sesión y no recupera
+asignaciones de líder retiradas durante la eliminación. No requiere migraciones.
+Al crear o restaurar una cuenta, la lista ajusta sus filtros para mostrarla.
+
 La migración `011-user-removal.sql`, incluida en `npm run db:migrate`, añade la
 marca `EliminadoEnUTC` sin eliminar cuentas ni modificar sus accesos existentes.
 `DELETE /api/auth/users/:id` requiere sesión de Administrador, token CSRF y JSON
@@ -202,11 +248,106 @@ para impedir su acceso mediante enlaces alternativos. El Coordinador de área re
 las alertas de captura. Líderes de línea ingresa a la captura del módulo asignado,
 sin permisos para gestionar cuentas o cambiar la planeación y los catálogos.
 
-Cada línea solo puede tener **una orden activa**, incluidas las órdenes de otras
-jornadas que todavía no concluyen. Al concluirla, queda disponible para la siguiente.
-Inicio identifica las líneas ocupadas y el servidor verifica la ocupación bajo un
-bloqueo de SQL Server para impedir registros simultáneos. Las órdenes existentes
-y su historial se conservan.
+Cada línea tiene **una PO en producción y su propia cola de PO en espera**,
+incluidas las de otras jornadas. El Administrador y el Coordinador de área pueden
+registrar las siguientes aunque la línea esté ocupada. Inicio muestra por separado
+las secuencias de Línea 1 y Línea 2 y la posición de cada PO pendiente.
+
+En **Nueva orden**, el campo **ID de PO** se captura manualmente y es obligatorio.
+Admite hasta 50 caracteres y conserva letras, signos y ceros iniciales, por ejemplo
+`000123-A`. El identificador es único en todo SACOP, incluso entre distintas líneas,
+jornadas y PO concluidas; no distingue mayúsculas. Los espacios al inicio y al final
+se eliminan. Un duplicado conserva abierto el formulario para corregirlo.
+
+Las PO existentes permiten capturarlo desde **Editar**. Hasta hacerlo, se identifican
+como **PO (ref. interna #…)**; no se les inventa un ID comercial. El campo se conserva
+al editar una PO y cambiarlo no altera su clave interna, relaciones ni turno en la
+cola. La API utiliza `poNumber` para el ID capturado; el `id` técnico continúa en las
+URLs. Las tarjetas, preparación, cargas previstas, gráficas, avance por bihorario y
+nuevos resúmenes muestran el ID capturado cuando está disponible. Los informes
+históricos conservan los datos guardados originalmente.
+
+La migración `021-order-po-number.sql` añade `OrdenDiaria.FolioPO` y un índice único
+para los valores capturados. Las PO anteriores quedan con el campo vacío y mantienen
+su información. Las altas y cambios de ID verifican duplicados con la misma
+transacción que protege la secuencia de PO, además de la restricción de SQL Server.
+
+Al pulsar **Concluir PO** y confirmar su cierre, se activa automáticamente la
+siguiente de esa línea, sin esperar que la otra línea termine. El cierre conserva
+el compromiso, los responsables y las capturas de la PO anterior. Se puede definir
+la fecha compromiso de una PO mientras espera. Las PO en espera aparecen en la
+previsión de trabajo; las cargas activas y los bihorarios siguen correspondiendo
+a las PO en producción. Las pendientes no solicitan capturas ni se presentan como concluidas.
+
+Para anticipar el personal, pulsa **Preparar operarios** en la línea de una PO en
+espera. Se abre la ruta de su propio estilo. Puedes cambiar responsables, repartir
+unidades y pulsar **Guardar preparación de PO**. Esta acción guarda únicamente
+las asignaciones de esa PO; conserva su posición y estado en la cola y sus
+operarios pasan a producción cuando se activa automáticamente. La preparación
+está disponible para Administrador, Coordinador de área e Ingeniería. Se valida
+el estado y la revisión dentro de una transacción; si la PO acaba de activarse,
+se solicita actualizar y se conservan los cambios pendientes en la pantalla.
+
+Al pulsar **Asignar / cambiar operario**, o **Cambiar** junto a una persona,
+aparece una ventana que oscurece el fondo e identifica PO, línea y operación.
+Incluye búsqueda por nombre, apellidos o número de empleado y muestra solo
+personas con habilidad activa registrada para esa operación. Las personas sin
+eficiencia válida no pueden seleccionarse. Selecciona y confirma para aplicar
+el cambio al borrador; cambiar una persona conserva sus unidades. **Ver sus
+operaciones** permite revisar su carga y regresar al selector con la búsqueda
+y elección conservadas. Cancelar no cambia la asignación.
+
+Las barras existentes de cada operario integran la carga actual y la de las
+próximas PO. Los tramos **Siguiente** usan una versión más tenue del color de su
+línea, conservan el detalle de cada operación y respetan la secuencia de la cola.
+El tiempo restante y el exceso previsto consideran ambas cargas; no se añade
+una gráfica separada. La ventana del operario muestra el mismo total y distingue
+las operaciones siguientes en su tabla y gráfica existente. La previsión suma las
+PO de la jornada seleccionada sobre una sola disponibilidad individual, incluso
+si la persona participa en ambas líneas. Conserva el reparto activo y utiliza
+las asignaciones preparadas o la distribución habitual existente de las PO
+pendientes. Si faltan eficiencia o unidades, se identifica como parcial y el
+saldo queda por definir. El detalle muestra PO, estilo, línea y operación. Las
+estimaciones de la cola no son registros de producción ni minutos trabajados.
+**Guardar preparación de PO** no guarda un análisis; **Guardar análisis**
+conserva su acción explícita sobre las asignaciones activas y mantiene los
+borradores de las PO pendientes. Se utilizan las tablas de asignación existentes.
+
+Las PO en espera incluyen **Subir**, **Bajar** y **Hacer siguiente**. El
+Administrador o Coordinador de área puede confirmar un nuevo turno para dar
+prioridad a una PO imprevista. Antes de confirmar se consulta la secuencia actual
+y se muestra el cambio de posición. **Hacer siguiente** la coloca al principio
+de la cola de su línea, conservando la PO que está en producción.
+
+El movimiento mantiene los ID de PO, cantidades, fechas compromiso, operarios
+preparados y borradores que todavía no se guardaron. Las posiciones consideran
+también las PO de otras jornadas. Una PO de una sola línea no cambia el orden
+relativo de la otra; una PO compartida informa y requiere confirmar su prioridad
+compartida. Si el cambio libera una línea y permite arrancar una PO válida, se
+activa automáticamente respetando la disponibilidad de todas sus líneas.
+
+La reorganización valida el rol vigente, la revisión de la cola y que la PO siga
+en espera, en la misma transacción que protege altas y cierres. Un cambio
+concurrente exige volver a seleccionar el movimiento. Las posiciones usan
+enteros `bigint`, y se conservan los índices únicos existentes. Si falla una
+actualización se revierte toda la reorganización. No requiere una migración.
+
+Por defecto, el orden de registro se conserva con `SecuenciaProduccion`; editar cantidad o
+compromiso no cambia la posición. Reactivar una PO inactiva o cambiarla de línea
+la incorpora al final. La activación valida jornada, estilo y líneas activos y
+se realiza en la misma transacción que el cierre. Una PO antigua que usa varias
+líneas espera a que todas estén disponibles. Las demás líneas siguen siendo
+independientes. Las PO detenidas por un catálogo inactivo requieren corregir ese
+catálogo y guardar de nuevo la PO o su jornada.
+
+La migración `017-order-queue.sql` añade `EnEspera`, `SecuenciaProduccion`,
+`IniciadaEnUTC` y la secuencia SQL `dbo.SecuenciaPO`, sin borrar órdenes ni capturas.
+Las órdenes anteriores conservan su estado; no se presupone que una inactiva
+estaba pendiente. Los registros simultáneos se serializan en SQL Server y solo
+una PO puede activarse por línea. Una nueva PO no genera faltas de bihorarios
+anteriores a su inicio. El avance esperado descuenta el tiempo anterior al inicio
+y respeta comida y descanso del calendario publicado; sin ese calendario, la
+referencia de una PO que inicia a mitad de jornada queda como no calculable.
 
 En **Operarios y habilidades**, pulsa el nombre de una persona para abrir una
 consulta de sus **Operaciones naturales** y **Otras operaciones que sabe realizar**.
@@ -622,8 +763,48 @@ Cada reporte conserva los responsables que mostraba al guardarse.
 
 En celular, las operaciones se presentan como tarjetas con sus responsables y
 cantidad. El botón de guardado y el tiempo restante permanecen disponibles durante
-la captura. Administrador, Ingeniería y Coordinador de área pueden consultar los avances;
-la captura de cantidades corresponde al líder autorizado.
+la captura. Administrador, Ingeniería y Coordinador de área pueden consultar los avances.
+El Administrador puede registrar cantidades de cualquier módulo y de ambas líneas
+desde **Captura de bihorarios** en el menú. El líder conserva únicamente su módulo,
+línea y preparaciones externas asignadas. Ambos respetan los diez minutos de
+captura, la fecha del servidor y las validaciones de acumulados y edición
+simultánea. Cada guardado conserva el nombre de quien lo registró. Ingeniería y
+Coordinación continúan en consulta de las cantidades.
+
+### Autorizar una captura fuera de horario
+
+Solo un **Administrador activo** puede conceder otros **10 minutos** para un
+bihorario cerrado. En **Captura de bihorarios**, selecciona el plan, módulo,
+línea y corte, pulsa **Autorizar 10 minutos**, indica el motivo y confirma.
+La ventana empieza al autorizar y vence automáticamente; si ya hay una
+autorización vigente, repetir la solicitud no prolonga su vencimiento.
+
+La autorización se limita a ese bihorario, módulo y línea del día actual, con
+jornada y operaciones activas. No cambia el horario original, las asignaciones
+de líderes ni las fechas de inicio de las PO. El líder conserva su alcance
+habitual; Coordinación e Ingeniería no autorizan ni capturan cantidades.
+Las autorizaciones de días anteriores y las jornadas inactivas no habilitan
+capturas. Una autorización vencida necesita una nueva confirmación explícita.
+
+El líder recibe el permiso en la actualización de su pantalla (cada 30 segundos),
+incluidos los casos con cantidades pendientes de guardar. Se conservan los
+borradores, el foco y el desplazamiento. El contador muestra el tiempo adicional,
+el motivo y quién autorizó. Cada guardado queda identificado como **Fuera de
+horario**, con la autorización utilizada, y mantiene las validaciones de
+versiones y cantidades acumuladas. Si el plazo termina mientras se guarda,
+se revierte toda la captura.
+
+La captura tardía no borra las alertas originales ni elimina el antecedente de
+la falta de captura. Una corrección autorizada de un reporte que sí se entregó
+a tiempo no crea una falta nueva. Los horarios con autorizaciones quedan
+protegidos frente a cambios de hora, numeración o eliminación. El avance de
+producción sigue comparándose con el bihorario original.
+
+La migración `020-late-capture-authorization.sql` crea el historial
+`AutorizacionCapturaExtemporanea` y enlaza cada captura con su autorización,
+conservando los registros anteriores. Las autorizaciones requieren sesión
+vigente de Administrador, CSRF y comprobación de su cuenta dentro de la
+transacción; no se crean permisos de ejemplo durante la migración.
 
 ### Alertas por falta de captura
 
@@ -733,7 +914,8 @@ para conservar sus resultados al trabajar con los triggers de actualización.
 | --- | --- |
 | `GET /api/progress/meta` | Planes activos, fecha del servidor y módulos permitidos. |
 | `GET /api/progress/context?dayId=…&date=…&moduleId=…&lineId=…` | Cortes y operaciones de la línea y módulo autorizados. |
-| `POST /api/progress/captures` | Guardar acumulados, únicamente como líder y dentro de la ventana. |
+| `POST /api/progress/captures` | Guardar acumulados como Líder de línea o Administrador, en la ventana original o con autorización vigente. |
+| `POST /api/progress/late-capture-authorizations` | Autorizar otros 10 minutos para un corte, módulo y línea; solo Administrador. |
 | `GET /api/progress/alerts?date=…` | Alertas visibles para Coordinador de área o Administrador. |
 | `POST /api/progress/alerts/read` | Marcar alertas autorizadas como leídas para la sesión actual. |
 | `GET /api/auth/users/:id/module` | Consultar la asignación de un líder, solo Administrador. |
@@ -1047,8 +1229,9 @@ Editar los catálogos no altera las capturas anteriores.
 | PUT /api/days/:id/availability | Disponibilidad única por persona. |
 | PUT /api/days/:id/labor-minutes | Distribución de minutos considerados. |
 | PUT /api/days/:id/support-authorizations | Autorización explícita de apoyo. |
-| POST /api/daily-orders | Crear orden con dayId, styleId, quantity y moduleIds. |
-| POST /api/daily-orders/:id/conclude | Concluir la orden con JSON {}; cambia solo Activa a false, conservando su distribución e historial. Repetir la solicitud no duplica registros. |
+| POST /api/daily-orders | Registrar una PO con poNumber único, dayId, styleId, quantity y moduleIds. Si su línea está ocupada, queda en espera. Solo Administrador y Coordinador de área. |
+| POST /api/daily-orders/:id/queue-position | Mover una PO en espera con lineId, position y revision; allowShared confirma una PO de varias líneas. Solo Administrador y Coordinador de área, con sesión y CSRF. |
+| POST /api/daily-orders/:id/conclude | Concluir la PO con JSON {}, conservar su historial y activar la siguiente disponible de la línea en una sola transacción. Repetir la solicitud no duplica cierres ni adelanta la cola. |
 | GET/PUT /api/daily-orders/:id | Detalle/edición de orden. |
 | DELETE /api/daily-orders/:id | Eliminar orden y distribución sin análisis; conserva historia y responde 409 si tiene referencias. |
 | PUT /api/daily-orders/:id/allocations | Operaciones, cantidades y minutos registrados. |
@@ -1419,6 +1602,7 @@ ya registrada reutiliza el resultado sin duplicar escrituras.
 | GET /api/admin/overview | Indicadores administrativos reales. |
 | POST /api/admin/worker-loads/preview | Calcula el borrador y las opciones con carga global sin escribir datos. |
 | POST /api/admin/worker-loads/balance | Recibe input, orderId, styleOperationId y revision; devuelve un reparto en borrador sin escribir datos. |
+| POST /api/admin/worker-loads/preparation | Guarda la distribución de una PO en espera con input, orderId y la revisión de su previsión; requiere Administrador, Coordinador de área o Ingeniería, sesión y CSRF. |
 | POST /api/admin/worker-loads/save | Exige confirmación y revisión vigente; guarda los repartos confirmados y el análisis en una transacción. |
 | GET /api/admin/operations?minutes=VALOR | Operaciones y tarea estándar de referencia calculada en backend. |
 | GET /api/admin/workers/:id | Perfil y habilidades con datos del catálogo. |
@@ -1677,6 +1861,21 @@ en la jornada única del operario y en sus gráficas.
 4. Confirma con **Guardar responsables**. Esta acción guarda la asignación;
    no crea un análisis. Los análisis siguen guardándose mediante su botón propio.
 
+Para que una sola persona reporte **todas las Preparaciones externas de una línea**,
+selecciona Línea 1 o Línea 2 y pulsa **Asignar líder a toda la línea**. Elige una
+cuenta activa de Líderes de línea y confirma con **Asignar a toda la línea**. El
+botón abarca todas las operaciones externas activas de esa línea en la jornada
+seleccionada, incluidas las ocultas por la búsqueda. La otra línea conserva su
+responsable. El selector por operación sigue disponible para las excepciones.
+
+Esta acción cambia el líder de captura y conserva los operarios, sus unidades,
+sus eficiencias y la distribución habitual. El líder mantiene su módulo habitual
+y recibe únicamente las externas de la línea asignada. La asignación valida la
+revisión vigente y se guarda completa en una transacción mediante
+`PUT /api/progress/external-preparations/leader`, con sesión autorizada y CSRF.
+Reutiliza `ResponsablePreparacionExterna`; las cuentas de Administrador, Ingeniería
+y Coordinador de área pueden administrarla.
+
 Ingeniería, el Administrador y el Coordinador de área pueden administrar estas
 asignaciones. El líder conserva su módulo habitual y, al elegir Preparaciones
 externas en su pantalla de captura, recibe exclusivamente las operaciones,
@@ -1689,8 +1888,10 @@ por línea, el avance por bihorario y las alertas existentes. No se generan falt
 de cortes cerrados antes de asignar al líder. El Coordinador de área configura
 la comida de Preparaciones externas en **Jornada y bihorarios** cuando este
 módulo está en uso; sin esa comida, su meta temporal queda pendiente de cálculo.
-Si no hay cuentas activas de líderes, el Administrador debe crear una antes de
-seleccionar al responsable.
+Si no hay cuentas activas de líderes, la ventana explica que el Administrador debe
+activar, restaurar o crear la cuenta antes de seleccionarla. El Administrador tiene
+un enlace a **Usuarios y accesos**; las cuentas eliminadas se recuperan desde su
+filtro y vuelven desactivadas hasta que se confirme su activación.
 
 ## Solución de problemas
 
@@ -1726,14 +1927,20 @@ seleccionar al responsable.
   src/controllers/admin.controller.js, src/routes/admin.routes.js: administración.
 - src/services/import.service.js, src/utils/csv.js y src/routes/import.routes.js:
   lectura, validación y confirmación de CSV.
-- public/*.html, public/js/ui.js, admin.js, home.js, reports.js, imports.js y
+- public/*.html, public/js/ui.js, admin.js, orders.js, reports.js, imports.js y
   public/css/admin.css: navegación, captura y presentación.
-- public/js/styles.js, detail.js, day-settings.js, analysis.js y analysis-view.js:
+- public/js/detail.js, day-settings.js, worker-loads.js, analysis.js y analysis-view.js:
   interfaces de producción conservadas e integradas al diseño compartido.
-- scripts/migrate.js y scripts/sql/001, 002, 003, 004: migraciones de estructura
+- scripts/migrate.js y scripts/sql/*.sql: migraciones de estructura
   y configuración con conservación de referencias históricas.
-- tests/admin-*.test.js, import.test.js, daily-*.js, api.test.js, frontend.test.js:
-  pruebas administrativas, de integración y de cálculo.
+- tests/*.test.js y tests/*.fixture.cjs: pruebas de permisos, producción,
+  cálculos, captura, cola de PO, interfaz y compatibilidad con direcciones anteriores.
 
 Se trabaja en develop-Yael, conservando el entorno existente, sin crear ramas,
 commits ni push.
+
+La [depuración del 16 de diciembre de 2026](docs/DEPURACION_2026-12-16.md)
+documenta los archivos retirados, la conservación de las direcciones antiguas,
+el retiro del cálculo anterior y la revisión de integridad de SQL Server.
+Los cálculos vigentes utilizan `daily-engine.js`; las consultas de análisis
+históricos conservan su compatibilidad.

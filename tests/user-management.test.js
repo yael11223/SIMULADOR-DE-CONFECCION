@@ -102,3 +102,61 @@ test('las API de edición, contraseña y estado exigen Administrador y CSRF, y l
     assert.equal(await service.session('A'.repeat(43)), null);
   } finally { await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }); }
 });
+test('registrar un usuario eliminado explica cómo recuperarlo sin duplicar ni reactivar la cuenta', async t => {
+  const f = fixture(t); Object.assign(f.users.get('102'), { active: false, deleted: true });
+  const before = structuredClone(f.users.get('102'));
+  await assert.rejects(service.createUser({ name: 'Ingeniería', username: 'INGENIERIA.PRUEBA', role: 'ingenieria', password: 'nueva123' }), error => error.status === 409 && /cuenta eliminada/.test(error.message));
+  assert.deepEqual(f.users.get('102'), before); assert.equal(f.users.size, 5); assert.equal(f.events.length, 0);
+  f.users.get('102').deleted = false;
+  await assert.rejects(service.createUser({ name: 'Ingeniería', username: 'ingenieria.prueba', role: 'ingenieria', password: 'nueva123' }), error => error.status === 409 && /cuenta desactivada/.test(error.message));
+});
+test('la consulta de cuentas eliminadas es explícita y solo devuelve datos públicos', async t => {
+  const f = fixture(t); Object.assign(f.users.get('102'), { active: false, deleted: true });
+  assert.equal((await service.users()).some(row => row.id === '102'), false);
+  const row = (await service.users({ includeDeleted: true })).find(row => row.id === '102');
+  assert.ok(row.deletedAt); assert.equal(row.online, false); assert.equal(Object.hasOwn(row, 'passwordHash'), false);
+  assert.equal(Object.hasOwn(row, 'deleted'), false); assert.equal(Object.hasOwn(row, 'password'), false);
+});
+test('restaurar conserva la identidad y contraseña, revoca sesiones y exige una activación posterior', async t => {
+  const f = fixture(t), previous = structuredClone(f.users.get('102')); Object.assign(f.users.get('102'), { active: false, deleted: true });
+  const result = await service.restoreUser('102', f.actors.A);
+  assert.equal(result.user.id, '102'); assert.equal(result.user.active, false); assert.equal(result.user.deletedAt, null);
+  for (const field of ['username', 'name', 'role', 'passwordHash']) assert.equal(f.users.get('102')[field], previous[field]);
+  assert.equal(f.users.size, 5); assert.equal(await service.session('E'.repeat(43)), null);
+  t.mock.method(passwords, 'verify', async () => true);
+  await assert.rejects(service.login({ username: previous.username, password: 'clave de prueba', role: 'ingenieria' }), { status: 401 });
+  await service.setActive('102', { active: true }, f.actors.A);
+  const login = await service.login({ username: previous.username, password: 'clave de prueba', role: 'ingenieria' });
+  assert.equal(login.user.id, '102'); assert.equal(JSON.stringify(result).includes('test-hash-private'), false);
+});
+test('restaurar comprueba al administrador vigente, serializa duplicados y revierte si falla la revocación', async t => {
+  const f = fixture(t); Object.assign(f.users.get('102'), { active: false, deleted: true });
+  for (const actor of [null, f.actors.E, f.actors.O, f.actors.L]) await assert.rejects(service.restoreUser('102', actor), { status: 403 });
+  await assert.rejects(service.restoreUser('999', f.actors.A), { status: 404 });
+  const revoke = t.mock.method(repository, 'revokeSessions', async () => { throw Error('Fallo simulado'); });
+  await assert.rejects(service.restoreUser('102', f.actors.A), /Fallo simulado/);
+  assert.equal(f.users.get('102').deleted, true); assert.equal(f.events.some(row => row.type === 'restore'), false);
+  revoke.mock.restore();
+  const attempts = await Promise.allSettled([service.restoreUser('102', f.actors.A), service.restoreUser('102', f.actors.A)]);
+  assert.equal(attempts.filter(row => row.status === 'fulfilled').length, 1);
+  assert.equal(attempts.find(row => row.status === 'rejected').reason.status, 409);
+  f.users.get('101').active = false; f.users.get('102').deleted = true;
+  await assert.rejects(service.restoreUser('102', f.actors.A), { status: 403 });
+});
+test('las API de eliminadas y restauración exigen Administrador y CSRF, sin exponer contraseñas', async t => {
+  const f = fixture(t);
+  const server = require('../src/app').listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/auth/users';
+  const request = (letter, restore = false, csrf = true) => {
+    const token = letter?.repeat(43), expected = require('node:crypto').createHash('sha256').update('csrf:' + token).digest('hex');
+    return fetch(base + (restore ? '/102/restore' : '?includeDeleted=true'), { method: restore ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(letter ? { Cookie: 'sacop_session=' + token } : {}), ...(csrf ? { 'X-CSRF-Token': expected } : {}) }, ...(restore ? { body: '{}' } : {}) });
+  };
+  try {
+    assert.equal((await request(null)).status, 401); assert.equal((await request(null, true)).status, 401);
+    for (const actor of ['E', 'O', 'L']) { assert.equal((await request(actor)).status, 403); assert.equal((await request(actor, true)).status, 403); }
+    Object.assign(f.users.get('102'), { active: false, deleted: true });
+    const list = await request('A'); assert.equal(list.status, 200); const body = await list.text(); assert.ok(JSON.parse(body).data.some(row => row.id === '102' && row.deletedAt)); assert.equal(body.includes('test-hash-private'), false);
+    assert.equal((await request('A', true, false)).status, 403); assert.equal(f.users.get('102').deleted, true);
+    const restored = await request('A', true); assert.equal(restored.status, 200); assert.equal((await restored.json()).data.user.active, false);
+  } finally { await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }); }
+});

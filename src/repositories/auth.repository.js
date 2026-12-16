@@ -9,9 +9,15 @@ async function findUser(username) {
   const sql = database.getSql(), req = await request();
   return (await req.input('username', sql.VarChar(80), username).query('SELECT ' + columns + ',ContrasenaHash AS passwordHash FROM dbo.UsuarioSistema WHERE Usuario=@username AND EliminadoEnUTC IS NULL;')).recordset[0] || null;
 }
-async function users() {
-  return (await (await request()).query(`SELECT CONVERT(varchar(20),u.UsuarioId) AS id,u.Nombre AS name,u.Usuario AS username,
+async function usernameOwner(username) {
+  const req = await request();
+  return (await req.input('username', database.getSql().VarChar(80), username).query('SELECT CONVERT(varchar(20),UsuarioId) AS id,Activo AS active,EliminadoEnUTC AS deletedAt FROM dbo.UsuarioSistema WHERE Usuario=@username;')).recordset[0] || null;
+}
+async function users({ includeDeleted = false } = {}) {
+  const req = await request(); req.input('includeDeleted', database.getSql().Bit, includeDeleted);
+  return (await req.query(`SELECT CONVERT(varchar(20),u.UsuarioId) AS id,u.Nombre AS name,u.Usuario AS username,
     u.Rol AS role,u.Activo AS active,u.CreadoEn AS createdAt,
+    u.EliminadoEnUTC AS deletedAt,
     CONVERT(bit,CASE WHEN u.Activo=1 AND presence.IsOnline=1 THEN 1 ELSE 0 END) AS [online],
     CASE WHEN presence.LastSeenAt IS NULL THEN NULL ELSE CONVERT(varchar(33),presence.LastSeenAt,126)+'Z' END AS lastSeenAt
     FROM dbo.UsuarioSistema u OUTER APPLY(
@@ -19,11 +25,11 @@ async function users() {
         MAX(CASE WHEN s.UltimoAccesoEn>=DATEADD(second,-120,SYSUTCDATETIME()) THEN 1 ELSE 0 END) AS IsOnline
       FROM dbo.SesionUsuario s WHERE s.UsuarioId=u.UsuarioId AND s.ExpiraEn>SYSUTCDATETIME()
         AND s.UltimoAccesoEn>DATEADD(minute,-30,SYSUTCDATETIME())
-    ) presence WHERE u.EliminadoEnUTC IS NULL ORDER BY u.Nombre,u.UsuarioId;`)).recordset;
+    ) presence WHERE u.EliminadoEnUTC IS NULL OR @includeDeleted=1 ORDER BY u.Nombre,u.UsuarioId;`)).recordset;
 }
-async function userById(userId, scope) {
+async function userById(userId, scope, includeDeleted = false) {
   const sql = database.getSql(), req = await request(scope);
-  return (await req.input('userId', sql.Int, Number(userId)).query('SELECT ' + columns + ' FROM dbo.UsuarioSistema WHERE UsuarioId=@userId AND EliminadoEnUTC IS NULL;')).recordset[0] || null;
+  return (await req.input('userId', sql.Int, Number(userId)).input('includeDeleted', sql.Bit, includeDeleted).query('SELECT ' + columns + ',EliminadoEnUTC AS deletedAt FROM dbo.UsuarioSistema WHERE UsuarioId=@userId AND (EliminadoEnUTC IS NULL OR @includeDeleted=1);')).recordset[0] || null;
 }
 async function activeAdministrators(scope) {
   return (await (await request(scope)).query("SELECT COUNT(*) AS total FROM dbo.UsuarioSistema WHERE Rol='admin' AND Activo=1 AND EliminadoEnUTC IS NULL;")).recordset[0].total;
@@ -42,6 +48,10 @@ async function removeUser(userId, scope) {
     UPDATE dbo.UsuarioSistema SET Activo=0,EliminadoEnUTC=SYSUTCDATETIME() WHERE UsuarioId=@userId AND EliminadoEnUTC IS NULL;
     DELETE FROM dbo.SesionUsuario WHERE UsuarioId=@userId;
     DELETE FROM dbo.LiderModuloProduccion WHERE UsuarioId=@userId;`);
+}
+async function restoreUser(userId, scope) {
+  const req = await request(scope);
+  await req.input('userId', database.getSql().Int, Number(userId)).query('UPDATE dbo.UsuarioSistema SET EliminadoEnUTC=NULL,Activo=0 WHERE UsuarioId=@userId AND EliminadoEnUTC IS NOT NULL;');
 }
 async function updateUser(userId, user, scope) {
   const sql = database.getSql(), req = await request(scope);
@@ -132,4 +142,4 @@ async function removeSession(tokenHash) {
   const sql = database.getSql(), req = await request();
   await req.input('hash', sql.Char(64), tokenHash).query('DELETE FROM dbo.SesionUsuario WHERE TokenHash=@hash;');
 }
-module.exports = { hasUsers, findUser, users, userById, activeAdministrators, userTransaction, removeUser, updateUser, changePassword, setActive, revokeSessions, resumeLeader, createUser, bootstrap, createSession, findSession, removeSession };
+module.exports = { hasUsers, findUser, usernameOwner, users, userById, activeAdministrators, userTransaction, removeUser, restoreUser, updateUser, changePassword, setActive, revokeSessions, resumeLeader, createUser, bootstrap, createSession, findSession, removeSession };

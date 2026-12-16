@@ -7,7 +7,7 @@ const { integer } = require('../validators/input');
 const failure = (status, message) => Object.assign(new Error(message), { status });
 const fingerprint = token => createHash('sha256').update(token).digest('hex');
 const csrf = token => fingerprint('csrf:' + token);
-const publicUser = user => ({ id: String(user.id), name: user.name, username: user.username, role: user.role, roleName: roles[user.role], active: Boolean(user.active), ...(user.createdAt ? { createdAt: user.createdAt } : {}) });
+const publicUser = user => ({ id: String(user.id), name: user.name, username: user.username, role: user.role, roleName: roles[user.role], active: Boolean(user.active), ...(user.createdAt ? { createdAt: user.createdAt } : {}), ...(Object.hasOwn(user, 'deletedAt') ? { deletedAt: user.deletedAt || null } : {}) });
 
 async function session(token) {
   if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
@@ -39,10 +39,16 @@ async function bootstrap(input) {
 }
 async function createUser(input) {
   const value = validate.account(input);
-  if (await repository.findUser(value.username)) throw failure(409, 'Ese nombre de usuario ya está registrado.');
+  const conflict = owner => owner?.deletedAt
+    ? failure(409, 'Este usuario pertenece a una cuenta eliminada. En Usuarios y accesos, selecciona Cuentas eliminadas y restaura la cuenta existente; su historial se conservará.')
+    : owner && !owner.active
+      ? failure(409, 'Este usuario ya tiene una cuenta desactivada. Búscala en Cuentas desactivadas para revisar sus datos y activarla.')
+      : failure(409, 'Ese nombre de usuario ya está registrado.');
+  const owner = await repository.usernameOwner(value.username);
+  if (owner) throw conflict(owner);
   const passwordHash = await passwords.hash(value.password);
   try { return publicUser(await repository.createUser({ ...value, password: undefined, passwordHash })); }
-  catch (error) { if ([2601, 2627].includes(error.number)) throw failure(409, 'Ese nombre de usuario ya está registrado.'); throw error; }
+  catch (error) { if ([2601, 2627].includes(error.number)) throw conflict(await repository.usernameOwner(value.username)); throw error; }
 }
 async function logout(token) {
   if (token && /^[a-zA-Z0-9_-]{43}$/.test(token)) await repository.removeSession(fingerprint(token));
@@ -113,4 +119,17 @@ async function removeUser(userId, actor) {
     return { id: userId, name: user.name, removed: true };
   });
 }
-module.exports = { session, login, bootstrap, createUser, removeUser, updateUser, changePassword, setActive, logout, users: async () => (await repository.users()).map(row => ({ ...publicUser(row), online: Boolean(row.active && row.online), lastSeenAt: row.lastSeenAt || null })) };
+async function restoreUser(userId, actor) {
+  requireAdministrator(actor); userId = integer(userId, 'Usuario');
+  return repository.userTransaction(async scope => {
+    const current = await repository.userById(actor.id, scope);
+    if (!current?.active || current.role !== 'admin') throw failure(403, 'Tu cuenta ya no tiene permiso para restaurar usuarios.');
+    const user = await repository.userById(userId, scope, true);
+    if (!user) throw failure(404, 'La cuenta ya no existe.');
+    if (!user.deletedAt) throw failure(409, 'Esta cuenta ya está disponible. Actualiza la lista de usuarios.');
+    await repository.restoreUser(userId, scope);
+    await repository.revokeSessions(userId, scope);
+    return { user: publicUser({ ...user, active: false, deletedAt: null }), restored: true, sessionsRevoked: true, reauthenticate: false };
+  });
+}
+module.exports = { session, login, bootstrap, createUser, removeUser, restoreUser, updateUser, changePassword, setActive, logout, users: async (options) => (await repository.users(options)).map(row => ({ ...publicUser(row), online: Boolean(!row.deletedAt && row.active && row.online), lastSeenAt: row.lastSeenAt || null })) };

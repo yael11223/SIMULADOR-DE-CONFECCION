@@ -65,6 +65,7 @@ test('el login habitual no muestra requisitos de creación ni exige volver a con
 test('una cuenta con contraseña de ocho caracteres puede crearse e iniciar sesión usando el hash', async t => {
   const repository = require('../src/repositories/auth.repository'), auth = require('../src/services/auth.service'); let saved;
   t.mock.method(repository, 'findUser', async username => saved?.username === username ? saved : null);
+  t.mock.method(repository, 'usernameOwner', async username => saved?.username === username ? { id: saved.id, active: saved.active, deletedAt: null } : null);
   t.mock.method(repository, 'createUser', async value => { saved = { ...value, id: '201', active: true }; return saved; });
   t.mock.method(repository, 'createSession', async () => {});
   const created = await auth.createUser(account('12345678'));

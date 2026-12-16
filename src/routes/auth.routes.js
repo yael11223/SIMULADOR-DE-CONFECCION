@@ -15,6 +15,7 @@ router.put('/users/:id', auth.requireSession, auth.requireAdmin, auth.verifyCsrf
 router.put('/users/:id/password', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, controller.changePassword);
 router.patch('/users/:id/status', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, controller.setActive);
 router.delete('/users/:id', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, controller.removeUser);
+router.post('/users/:id/restore', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, controller.restoreUser);
 router.get('/users/:id/module', auth.requireSession, auth.requireAdmin, require('../controllers/progress.controller').moduleSettings);
 router.put('/users/:id/module', auth.requireSession, auth.requireAdmin, auth.verifyCsrf, jsonWrite, require('../controllers/progress.controller').saveModule);
 module.exports = router;

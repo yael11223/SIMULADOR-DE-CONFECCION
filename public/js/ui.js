@@ -31,6 +31,8 @@
   const tick=()=>{const now=new Date(Date.now()+(Number.isFinite(offset)?offset:0)),clock=document.getElementById('session-time');clock.dateTime=now.toISOString();clock.textContent=formatter.format(now);};
   tick();setInterval(tick,1000);
   if(['admin','administrativos'].includes(user.role)){
+   const work=sidebar.querySelector('nav .nav-group');
+   work.insertAdjacentHTML('beforeend','<a href="/avances.html" class="nav-item'+(active('/avances.html')?' active':'')+'" '+(active('/avances.html')?'aria-current="page"':'')+' title="Bihorarios de producción"><i class="bi bi-clipboard2-data" aria-hidden="true"></i><span class="nav-label">'+(user.role==='admin'?'Captura de bihorarios':'Avance y bihorarios')+'</span></a>');
    notificationCenter(user);
   }
   document.getElementById('session-logout').addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{await S.api('/api/auth/logout',{method:'POST',body:'{}'});location.replace('/login/'+user.role);}catch(error){button.disabled=false;if(document.getElementById('feedback'))S.message(error.message);}});

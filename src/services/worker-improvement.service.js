@@ -55,7 +55,7 @@ function estimate(worker){
   realBarPct:real,improvementBarPct:efficiencyGap,unassignedBarPct:unassigned
  }),operations:items.map(item=>{
   const{row,efficiency,required}=item,validEfficiency=efficiency?.compare(0)>=0,projected=scale&&item.complete?required.mul(scale):null;
-  return{key:row.orderId+':'+row.styleOperationId,position:item.position,orderId:row.orderId,moduleId:row.moduleId,styleOperationId:row.styleOperationId,operationId:row.operationId,name:row.operationName,code:row.operationCode,complete:Boolean(item.complete),metrics:metrics({efficiency:validEfficiency?efficiency:null,improvementPct:validEfficiency?nonnegative(R(100).sub(efficiency)):null,requiredMinutes:required,projectedMinutes:projected,standardDayPct:projected?projected.mul(capped(efficiency)).div(available):null,improvementDayPct:projected?projected.mul(nonnegative(R(100).sub(efficiency))).div(available):null,dayPct:required!=null&&available?.compare(0)>0?required.div(available).mul(100):null})};
+  return{key:row.orderId+':'+row.styleOperationId,position:item.position,orderId:row.orderId,poNumber:row.poNumber??null,moduleId:row.moduleId,styleOperationId:row.styleOperationId,operationId:row.operationId,name:row.operationName,code:row.operationCode,complete:Boolean(item.complete),metrics:metrics({efficiency:validEfficiency?efficiency:null,improvementPct:validEfficiency?nonnegative(R(100).sub(efficiency)):null,requiredMinutes:required,projectedMinutes:projected,standardDayPct:projected?projected.mul(capped(efficiency)).div(available):null,improvementDayPct:projected?projected.mul(nonnegative(R(100).sub(efficiency))).div(available):null,dayPct:required!=null&&available?.compare(0)>0?required.div(available).mul(100):null})};
  })};
 }
 module.exports={estimate};

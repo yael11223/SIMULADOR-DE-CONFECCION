@@ -31,7 +31,7 @@ async function context(input, actor) {
   authorize(actor); object(input, ['dayId']); const dayId = big(input.dayId);
   return progress.transaction(dayId, async scope => {
     const value = await state(dayId, scope);
-    return { dayId, revision: value.revision, rows: value.rows, leaders: value.leaders, canManage: true };
+    return { dayId, revision: value.revision, rows: value.rows, leaders: value.leaders, canManage: true, canManageUsers: actor.role === 'admin' };
   });
 }
 async function save(input, actor) {
@@ -57,4 +57,27 @@ async function save(input, actor) {
     return { saved: true, message: 'Responsables de Preparaciones externas guardados para esta orden y línea.' };
   });
 }
-module.exports = { context, save };
+async function saveLineLeader(input, actor) {
+  authorize(actor); object(input, ['dayId', 'lineId', 'leaderId', 'revision']);
+  const dayId = big(input.dayId), lineId = integer(input.lineId), leaderId = integer(input.leaderId);
+  if (typeof input.revision !== 'string' || !/^[a-f0-9]{64}$/.test(input.revision)) throw failure('Actualiza Preparaciones externas antes de asignar al líder.');
+  return progress.transaction(dayId, async scope => {
+    const value = await state(dayId, scope);
+    if (value.revision !== input.revision) throw fail(409, 'Las operaciones o los responsables cambiaron. Cierra y vuelve a abrir la asignación de la línea.');
+    if (!value.leaders.some(leader => leader.userId === leaderId)) throw failure('Selecciona una cuenta activa de Líderes de línea. El Administrador puede activar o restaurar la cuenta desde Usuarios y accesos.');
+    if (!value.snapshot.modules.some(line => line.id === lineId && line.active)) throw failure('Selecciona una línea de producción activa.');
+    const rows = value.rows.filter(row => row.lineId === lineId);
+    if (!rows.length) throw failure('Esta línea no tiene Preparaciones externas activas para asignar.');
+    for (const row of rows) {
+      const routes = value.snapshot.routes.filter(route => route.orderId === row.orderId && route.styleOperationId === row.styleOperationId);
+      const current = routes.find(route => route.active && route.moduleId === lineId);
+      if (!row.allowedLines.some(line => line.id === lineId) || !current && routes.length) throw failure('Define y guarda la línea de '+row.name+' en Asignar responsables antes de asignar al líder de toda la línea.');
+    }
+    // Capture responsibility is separate from the workers and their workload.
+    // In particular, do not materialize an empty route: it would replace the
+    // habitual worker projection with an intentionally empty distribution.
+    for (const row of rows) await repository.save(scope, { orderId: row.orderId, styleOperationId: row.styleOperationId, lineId, leaderId }, actor.id);
+    return { saved: true, lineId, leaderId, count: rows.length, message: 'Líder asignado a '+(rows.length === 1?'la operación externa activa':'las '+rows.length+' operaciones externas activas')+' de esta línea.' };
+  });
+}
+module.exports = { context, save, saveLineLeader };

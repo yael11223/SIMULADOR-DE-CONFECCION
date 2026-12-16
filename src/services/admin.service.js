@@ -34,6 +34,7 @@ async function overview(){
  return {counts:Object.fromEntries(catalogs.metadata().map(item=>[item.key,{total:records[item.key].length,active:records[item.key].filter(row=>row.Activo??row.Activa).length}])),
   naturalSkills:records.habilidades.filter(row=>row.Activa&&row.EsNatural).length,
   missingSam:records.operaciones.filter(row=>row.Activo&&row.SAMPorPieza==null).length,
+  pendingSam:records.operaciones.filter(row=>row.Activo&&row.SAMPorConfirmar).length,
   missingEfficiency:records.habilidades.filter(row=>row.Activa&&row.EficienciaActual==null).length,
   missingOperationArea:records.operaciones.filter(row=>row.Activo&&row.AreaId==null).length,
   dailyOrders:new Set(orders.filter(row=>row.active).map(row=>row.id)).size,analyses:analyses.length};
@@ -78,7 +79,7 @@ async function removeWorker(id){
 function styleSummary(styleId,records){
  const rows=records['operaciones-estilo'].filter(row=>same(row.EstiloId,styleId)).sort((a,b)=>a.Secuencia-b.Secuencia).map(row=>({...row,operation:find(records.operaciones,'OperacionId',row.OperacionId)}));
  const active=rows.filter(row=>row.Activo),known=active.filter(row=>row.operation?.SAMPorPieza!=null),total=sum(known.map(row=>R(row.operation.SAMPorPieza).mul(row.EjecucionesPorPrenda)));
- return{rows,summary:{operationCount:active.length,missingSam:active.length-known.length,metrics:metrics({totalSam:active.length===known.length?total:null,knownSam:total})}};
+ return{rows,summary:{operationCount:active.length,missingSam:active.length-known.length,pendingSamCount:active.filter(row=>row.operation?.SAMPorConfirmar).length,metrics:metrics({totalSam:active.length===known.length?total:null,knownSam:total})}};
 }
 async function style(id){
  id=integer(id);const records=await data(),profile=find(records.estilos,'EstiloId',id);if(!profile)throw notFound();
@@ -98,7 +99,7 @@ async function renameOperation(id,payload,actor){
 }
 async function createOperation(payload,actor){
  if(!['admin','ingenieria'].includes(actor?.role))throw Object.assign(Error('Solo Ingeniería y Administrador pueden crear operaciones con personal.'),{status:403});
- object(payload,['values','skills']);object(payload.values,['Codigo','Nombre','Descripcion','SAMPorPieza','AreaId','Activo']);
+ object(payload,['values','skills']);object(payload.values,['Codigo','Nombre','Descripcion','SAMPorPieza','SAMPorConfirmar','AreaId','Activo']);
  const values=require('./operation-code.service').values({...payload.values,ModuloId:null});
  if(!values.AreaId)throw failure('Selecciona el módulo donde se realiza la operación.');
  if(!values.Activo)throw failure('La nueva operación debe estar activa.');

@@ -22,18 +22,4 @@ function date(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '0001-01-01' || !Number.isFinite(Date.parse(value + 'T00:00:00Z')) || new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) !== value) throw failure('La fecha de producción no es válida.');
   return value;
 }
-function analysisInput(value) {
-  object(value, ['styleId', 'moduleId', 'quantity', 'minutes', 'productionDate', 'allocations']);
-  const allocations = value.allocations ?? [];
-  if (!Array.isArray(allocations) || allocations.length > 5000) throw failure('Revisa la distribución de unidades.');
-  const keys = new Set();
-  const parsed = allocations.map(row => {
-    object(row, ['styleOperationId', 'workerId', 'units']);
-    const item = { styleOperationId: integer(row.styleOperationId), workerId: integer(row.workerId), units: row.units == null || row.units === '' ? null : integer(row.units, 'Unidades asignadas', { zero: true, max: 9223372036854775807n }) };
-    const key = item.styleOperationId + ':' + item.workerId;
-    if (keys.has(key)) throw failure('Una distribución repite la misma operación y persona.');
-    keys.add(key); return item;
-  }).sort((a, b) => a.styleOperationId.localeCompare(b.styleOperationId) || a.workerId.localeCompare(b.workerId));
-  return { styleId: integer(value.styleId, 'Estilo'), moduleId: value.moduleId == null || value.moduleId === '' ? null : integer(value.moduleId, 'Línea'), quantity: integer(value.quantity, 'Cantidad de prendas'), minutes: decimal(value.minutes, 'Minutos disponibles', { scale: 4, max: '1440' }), productionDate: date(value.productionDate), allocations: parsed };
-}
-module.exports = { failure, object, integer, decimal, date, analysisInput };
+module.exports = { failure, object, integer, decimal, date };

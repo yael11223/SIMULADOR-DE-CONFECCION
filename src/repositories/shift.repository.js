@@ -16,7 +16,8 @@ async function calendarUsage(dayId, date, scope) {
   const result = await (await dated(dayId, date, scope)).query(`SELECT CONVERT(varchar(20),p.CorteId) AS id,p.Numero AS number,
     CONVERT(varchar(33),p.AperturaUTC,126)+'Z' AS opensAt,CONVERT(varchar(33),p.CierreUTC,126)+'Z' AS closesAt,
     (SELECT COUNT(*) FROM dbo.CapturaProduccion c WHERE c.CorteId=p.CorteId) AS captures,
-    (SELECT COUNT(*) FROM dbo.AlertaCorteProduccion a WHERE a.CorteId=p.CorteId) AS alerts
+    (SELECT COUNT(*) FROM dbo.AlertaCorteProduccion a WHERE a.CorteId=p.CorteId) AS alerts,
+    (SELECT COUNT(*) FROM dbo.AutorizacionCapturaExtemporanea a WHERE a.CorteId=p.CorteId) AS authorizations
     FROM dbo.CorteProduccion p WHERE p.JornadaId=@day AND p.FechaCaptura=@date ORDER BY p.Numero;
     SELECT COUNT(*) AS reports FROM dbo.ResumenFinJornada WHERE JornadaId=@day AND Fecha=@date;`);
   return { periods: result.recordsets[0], reports: Number(result.recordsets[1][0].reports) };
@@ -62,7 +63,7 @@ async function closures(dayId, scope) {
 async function closeOrder(orderId, deadline, state, summary, userId, now, scope) {
   const req = await request(scope), sql = database.getSql(); id(req, 'order', orderId); id(req, 'user', userId);
   req.input('date', sql.Date, deadline).input('state', sql.VarChar(30), state).input('json', sql.NVarChar(sql.MAX), JSON.stringify(summary)).input('now', sql.VarChar(30), utc(now));
-  await req.query(`INSERT dbo.CierreOrdenProduccion(OrdenDiariaId,FechaCompromiso,Estado,ResumenJSON,UsuarioId,ConcluidaEnUTC) VALUES(@order,@date,@state,@json,@user,CONVERT(datetime2(3),@now,126));UPDATE dbo.OrdenDiaria SET Activa=0 WHERE OrdenDiariaId=@order;`);
+  await req.query(`INSERT dbo.CierreOrdenProduccion(OrdenDiariaId,FechaCompromiso,Estado,ResumenJSON,UsuarioId,ConcluidaEnUTC) VALUES(@order,@date,@state,@json,@user,CONVERT(datetime2(3),@now,126));UPDATE dbo.OrdenDiaria SET Activa=0,EnEspera=0 WHERE OrdenDiariaId=@order;`);
 }
 async function dayReport(dayId, date, scope) {
   return (await (await dated(dayId, date, scope)).query('SELECT CONVERT(varchar(20),ResumenId) AS id FROM dbo.ResumenFinJornada WHERE JornadaId=@day AND Fecha=@date;')).recordset[0] || null;

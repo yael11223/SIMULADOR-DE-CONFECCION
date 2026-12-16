@@ -18,9 +18,15 @@ function availability(value) {
   }), row => row.workerId, 'Una persona solo puede tener una disponibilidad por jornada.');
 }
 function order(value) {
-  object(value, ['dayId','styleId','quantity','moduleIds','active']);
+  object(value, ['dayId','styleId','quantity','moduleIds','active','poNumber']);
   if (value.active != null && typeof value.active !== 'boolean') throw failure('Revisa el estado de la orden diaria.');
-  return { dayId: big(value.dayId,'Jornada'), styleId: integer(value.styleId,'Estilo'), quantity: integer(value.quantity,'Orden diaria'), moduleIds: distinct(list(value.moduleIds).map(id => integer(id,'Línea')), id => id, 'Una línea está repetido.'), active: value.active ?? true };
+  let poNumber;
+  if (Object.hasOwn(value, 'poNumber')) {
+    if (value.poNumber != null && typeof value.poNumber !== 'string') throw failure('Escribe el ID de PO como texto para conservar sus ceros iniciales.');
+    poNumber = value.poNumber == null ? null : value.poNumber.trim().normalize('NFC') || null;
+    if (poNumber != null && (poNumber.length > 50 || /[\u0000-\u001f\u007f]/.test(poNumber))) throw failure('El ID de PO admite hasta 50 caracteres, sin saltos de línea ni caracteres de control.');
+  }
+  return { dayId: big(value.dayId,'Jornada'), styleId: integer(value.styleId,'Estilo'), quantity: integer(value.quantity,'Orden diaria'), moduleIds: distinct(list(value.moduleIds).map(id => integer(id,'Línea')), id => id, 'Una línea está repetido.'), active: value.active ?? true, ...(poNumber !== undefined ? { poNumber } : {}) };
 }
 function assignments(value) {
   object(value, ['operations']);

@@ -4,6 +4,7 @@ const daily = require('../repositories/daily.repository');
 const admin = require('./admin.service');
 const clock = require('../utils/production-clock');
 const shift = require('./shift-calendar.service');
+const queue = require('./order-queue.service');
 const { object, date: validDate } = require('../validators/input');
 const { big } = require('../validators/daily');
 const fail = (status, message) => Object.assign(Error(message), { status });
@@ -20,14 +21,14 @@ async function deadline(orderId, input, actor) {
   const dayId = await daily.orderDay(orderId); if (!dayId) throw fail(404, 'La orden ya no existe.');
   return progressRepository.transaction(dayId, async scope => {
     const snapshot = await daily.snapshot(dayId, scope), order = snapshot?.orders.find(row => row.id === orderId);
-    if (!order?.active) throw fail(409, 'Solo puedes definir el compromiso de una orden activa.');
+    if (!order?.active && !order?.waiting) throw fail(409, 'Solo puedes definir el compromiso de una PO activa o en espera.');
     await repository.saveDeadline(orderId, date, actor.id, scope);
     return { saved: true, date, deadlineTime: '19:00' };
   });
 }
 function orderSummary(snapshot, order, rows, captures, date, deadline, closed) {
   const style = snapshot.styles.find(row => row.id === order.styleId);
-  return { orderId: order.id, styleCode: style?.code || '', styleName: style?.name || '', goal: order.quantity,
+  return { orderId: order.id, poNumber: order.poNumber || null, styleCode: style?.code || '', styleName: style?.name || '', goal: order.quantity,
     lines: order.moduleIds.map(id => ({ id, name: snapshot.modules.find(row => row.id === id)?.name || 'Línea por definir' })),
     deadline: deadline || null, state: closed ? closed.state : !deadline ? 'SIN_COMPROMISO' : end(deadline) < clock.now().getTime() ? 'NO_CONCLUIDO' : 'EN_PROCESO',
     closedAt: closed?.closedAt || null, closedBy: closed?.closedBy || null, captureDate: date,
@@ -42,11 +43,12 @@ function orderSummary(snapshot, order, rows, captures, date, deadline, closed) {
 async function conclude(orderId, input, actor) {
   authorized(actor); object(input, []); orderId = big(orderId);
   const dayId = await daily.orderDay(orderId); if (!dayId) throw fail(404, 'La orden ya no existe.');
-  return progressRepository.transaction(dayId, async scope => {
+  return queue.transaction(dayId, async scope => {
     const snapshot = await daily.snapshot(dayId, scope), order = snapshot?.orders.find(row => row.id === orderId);
     if (!order) throw fail(404, 'La orden ya no existe.');
-    const closures = await repository.closures(dayId, scope);
+    if (order.waiting) throw fail(409, 'Esta PO está en espera; todavía no ha iniciado su producción.');
     if (!order.active) {
+      const closures = await repository.closures(dayId, scope);
       const closed = closures.find(row => row.orderId === orderId);
       if (closed) return { id: orderId, dayId, active: false, state: closed.state, message: 'Esta orden ya estaba concluida; su cierre se conservó.' };
       throw fail(409, 'Esta orden está inactiva y no tiene un cierre registrado.');
@@ -57,7 +59,9 @@ async function conclude(orderId, input, actor) {
     const rows = require('./progress.service').productionRows(snapshot, await admin.data(scope), null);
     const summary = orderSummary(snapshot, order, rows, await progressRepository.captures(dayId, date, scope), date, deadline, { state, closedAt: now.toISOString(), closedBy: actor.name });
     await repository.closeOrder(orderId, deadline, state, summary, actor.id, now, scope);
-    return { id: orderId, dayId, active: false, state, message: state === 'CON_RETRASO' ? 'Orden concluida con retraso. Su cierre e historial quedaron registrados.' : 'Orden concluida a tiempo. Su cierre e historial quedaron registrados.' };
+    const activated = await queue.activateAvailable(scope);
+    const next = activated.length ? ' Se activó automáticamente la siguiente PO de la línea disponible.' : '';
+    return { id: orderId, dayId, active: false, state, activated, message: (state === 'CON_RETRASO' ? 'Orden concluida con retraso. Su cierre e historial quedaron registrados.' : 'Orden concluida a tiempo. Su cierre e historial quedaron registrados.') + next };
   });
 }
 async function scanEndOfDay() {

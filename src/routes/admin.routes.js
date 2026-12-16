@@ -5,6 +5,7 @@ router.get('/admin/operations/code',controller.operationCode);
 router.get('/admin/worker-loads',controller.workerLoads);router.post('/admin/worker-loads/preview',jsonWrite,controller.workerLoads);
 router.post('/admin/worker-loads/save',jsonWrite,controller.saveWorkerLoads);
 router.post('/admin/worker-loads/balance',jsonWrite,controller.balanceWorkerLoads);
+router.post('/admin/worker-loads/preparation',jsonWrite,controller.savePreparation);
 router.get('/admin/workers/:id',controller.worker);router.delete('/admin/workers/:id',jsonWrite,controller.removeWorker);router.put('/admin/workers/:id/skills',jsonWrite,controller.skills);router.delete('/admin/workers/:id/skills/:operationId',jsonWrite,controller.removeSkill);
 router.get('/admin/styles/:id/operations',controller.style);router.put('/admin/styles/:id/operations',jsonWrite,controller.styleOperations);
 router.put('/admin/operations/:id/name',jsonWrite,controller.renameOperation);

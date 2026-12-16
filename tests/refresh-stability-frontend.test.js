@@ -6,8 +6,9 @@ const { fixture } = require('./external-preparations.fixture.cjs');
 const progress = require('../src/services/progress.service');
 const drain = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
 
-async function browser(t, { captures = false, mobile = false } = {}) {
-  const f = fixture(t), actor = captures ? f.actors.leader : f.actors.engineer;
+async function browser(t, { captures = false, mobile = false, setup = () => {} } = {}) {
+  const f = fixture(t); setup(f);
+  const actor = captures ? f.actors.leader : f.actors.engineer;
   const dom = new JSDOM(fs.readFileSync('public/' + (captures ? 'avances' : 'ordenes') + '.html', 'utf8'), {
     url: 'http://localhost:3000/' + (captures ? 'avances' : 'ordenes') + '.html', runScripts: 'outside-only', pretendToBeVisual: true
   });
@@ -39,6 +40,71 @@ async function browser(t, { captures = false, mobile = false } = {}) {
   const poll = async () => { await Promise.all(intervals.filter(row => row.delay === 30000).map(row => row.callback())); await drain(); };
   return { ...f, dom, window, document, calls, hold, poll, intervals, failNext() { fail = true; } };
 }
+
+test('una PO nueva con doce operaciones muestra su próximo bihorario sin heredar el estado vacío del corte anterior', async t => {
+  const f = await browser(t, { setup(f) {
+    f.snapshot.areas[0].name = 'Preparación delantera';
+    f.records.areas[0].Nombre = 'Preparación delantera';
+    const first = f.snapshot.operations.find(row => row.id === '11');
+    for (let index = 1; index < 12; index++) {
+      const id = String(100 + index);
+      f.snapshot.operations.push({ ...first, id, operationId: id, code: 'OP-' + id, name: 'Operación ' + id, sequence: index + 1 });
+      f.snapshot.skills.push({ workerId: '1', operationId: id, efficiency: '100', natural: true, active: true });
+      f.records.operaciones.push({ OperacionId: Number(id), AreaId: 1, Activo: true });
+      f.records.habilidades.push({ OperarioId: 1, OperacionId: Number(id), EficienciaActual: '100', EsNatural: true, Activa: true });
+      f.snapshot.routes.push({ id, orderId: '1', styleOperationId: id, operationId: id, moduleId: '1', active: true });
+      f.snapshot.assignments.push({ routeId: id, workerId: '1', units: '100', assignedMinutes: null, active: true });
+    }
+    f.snapshot.orders[0].startedAt = '2026-12-10T16:30:00.000Z';
+    f.setTime('2026-12-10T16:35:00.000Z');
+  } });
+  let card = f.document.querySelector('[data-overview-module="1"]');
+  assert.equal(card.querySelector('strong').textContent, 'Próximo bihorario');
+  assert.match(card.querySelector('small').textContent, /12 operaciones de la orden · Próximo: 11:00/);
+  assert.equal(card.querySelector('[data-production-status]').dataset.productionStatus, 'PENDIENTE');
+  assert.doesNotMatch(card.textContent, /Sin operaciones|Sin captura/);
+  assert.match(f.document.querySelector('[data-overview-period="1"]').textContent, /Sin operaciones en este bihorario/);
+  assert.match(f.document.querySelector('[data-overview="production"]').textContent, /Bihorario 11:00/);
+  assert.equal(f.state.captures.length, 0);
+
+  f.setTime('2026-12-10T17:03:00.000Z'); await f.poll();
+  card = f.document.querySelector('[data-overview-module="1"]');
+  assert.equal(card.querySelector('strong').textContent, 'Sin captura');
+  assert.equal(card.querySelector('[data-production-status]').dataset.productionStatus, 'SIN_CAPTURA');
+  assert.match(card.querySelector('small').textContent, /12 operaciones de la orden · Bihorario: 11:00/);
+});
+
+test('un bihorario aplicable sin reporte sigue visible aunque haya otro programado después', async t => {
+  const f = await browser(t, { setup(f) { f.setTime('2026-12-10T16:35:00.000Z'); } });
+  const card = f.document.querySelector('[data-overview-module="1"]');
+  assert.equal(card.querySelector('strong').textContent, 'Sin captura');
+  assert.match(card.querySelector('small').textContent, /1 operación de la orden · Bihorario: 09:00/);
+  assert.equal(card.querySelector('[data-production-status]').dataset.productionStatus, 'SIN_CAPTURA');
+  assert.match(f.document.querySelector('[data-overview="production"]').textContent, /Bihorario 09:00/);
+  assert.equal(f.state.captures.length, 0);
+});
+
+test('una línea sin operaciones mantiene su estado vacío y no anuncia una captura pendiente', async t => {
+  const f = await browser(t, { setup(f) { f.snapshot.orders[1].active = false; } });
+  f.document.querySelector('[data-overview-line="2"]').click(); await drain();
+  const card = f.document.querySelector('[data-overview-module="1"]');
+  assert.equal(card.querySelector('strong').textContent, 'Sin operaciones');
+  assert.equal(card.querySelector('[data-production-status]').dataset.productionStatus, 'SIN_OPERACIONES');
+  assert.match(card.querySelector('small').textContent, /0 operaciones de la orden/);
+  assert.doesNotMatch(card.textContent, /Próximo bihorario|Sin captura/);
+});
+
+test('una PO que inicia después del cierre distingue la falta de un bihorario aplicable de la falta de operaciones', async t => {
+  const f = await browser(t, { setup(f) {
+    f.snapshot.orders[0].startedAt = '2026-12-11T01:20:00.000Z';
+    f.setTime('2026-12-11T01:25:00.000Z');
+  } });
+  const card = f.document.querySelector('[data-overview-module="1"]');
+  assert.equal(card.querySelector('strong').textContent, 'Sin bihorario para esta PO');
+  assert.match(card.querySelector('small').textContent, /1 operación de la orden/);
+  assert.doesNotMatch(card.textContent, /Sin operaciones activas|Sin captura|Próximo bihorario/);
+  assert.equal(f.state.captures.length, 0);
+});
 
 test('un refresco lento conserva el avance visible y no reemplaza la gráfica si solo cambió la hora', async t => {
   const f = await browser(t), content = f.document.querySelector('[data-overview="content"]');

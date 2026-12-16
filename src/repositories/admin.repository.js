@@ -2,15 +2,15 @@ const database=require('../config/database');
 const request=async scope=>scope?new (database.getSql().Request)(scope):(await database.getPool()).request();
 async function createStyle(scope,values){
  const sql=database.getSql(),req=await request(scope);
- req.input('code',sql.NVarChar(60),values.Codigo).input('name',sql.NVarChar(160),values.Nombre).input('description',sql.NVarChar(1000),values.Descripcion).input('active',sql.Bit,values.Activo);
- return(await req.query('INSERT dbo.Estilo(Codigo,Nombre,Descripcion,Activo) OUTPUT INSERTED.EstiloId AS id VALUES(@code,@name,@description,@active);')).recordset[0];
+ req.input('code',sql.NVarChar(60),values.Codigo).input('name',sql.NVarChar(160),values.Nombre).input('brand',sql.NVarChar(100),values.Marca??null).input('description',sql.NVarChar(1000),values.Descripcion).input('active',sql.Bit,values.Activo);
+ return(await req.query('INSERT dbo.Estilo(Codigo,Nombre,Marca,Descripcion,Activo) OUTPUT INSERTED.EstiloId AS id VALUES(@code,@name,@brand,@description,@active);')).recordset[0];
 }
 async function createOperation(scope,values){
  const sql=database.getSql(),req=await request(scope);
- req.input('code',sql.NVarChar(60),values.Codigo).input('name',sql.NVarChar(200),values.Nombre).input('description',sql.NVarChar(1000),values.Descripcion).input('sam',sql.VarChar(80),values.SAMPorPieza).input('area',sql.Int,values.AreaId);
- return(await req.query(`INSERT dbo.Operacion(Codigo,Nombre,Descripcion,SAMPorPieza,AreaId,ModuloId,Activo)
- OUTPUT INSERTED.OperacionId,INSERTED.Codigo,INSERTED.Nombre,INSERTED.Descripcion,CONVERT(varchar(80),INSERTED.SAMPorPieza) AS SAMPorPieza,INSERTED.AreaId,INSERTED.ModuloId,INSERTED.Activo
- VALUES(@code,@name,@description,CONVERT(decimal(18,8),@sam),@area,NULL,1);`)).recordset[0];
+ req.input('code',sql.NVarChar(60),values.Codigo).input('name',sql.NVarChar(200),values.Nombre).input('description',sql.NVarChar(1000),values.Descripcion).input('sam',sql.VarChar(80),values.SAMPorPieza).input('samPending',sql.Bit,values.SAMPorConfirmar??false).input('area',sql.Int,values.AreaId);
+ return(await req.query(`INSERT dbo.Operacion(Codigo,Nombre,Descripcion,SAMPorPieza,SAMPorConfirmar,AreaId,ModuloId,Activo)
+ OUTPUT INSERTED.OperacionId,INSERTED.Codigo,INSERTED.Nombre,INSERTED.Descripcion,CONVERT(varchar(80),INSERTED.SAMPorPieza) AS SAMPorPieza,INSERTED.SAMPorConfirmar,INSERTED.AreaId,INSERTED.ModuloId,INSERTED.Activo
+ VALUES(@code,@name,@description,CONVERT(decimal(18,8),@sam),@samPending,@area,NULL,1);`)).recordset[0];
 }
 async function transaction(action){
  const sql=database.getSql(),scope=new sql.Transaction(await database.getPool());

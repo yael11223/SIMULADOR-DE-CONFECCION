@@ -22,7 +22,11 @@ async function responsibilities(dayId, scope) {
     WHERE (@day IS NULL OR o.JornadaId=@day) AND o.Activa=1 AND j.Activa=1 AND e.Activo=1 AND eo.Activo=1
       AND p.Activo=1 AND a.Activo=1 AND a.EsPreparacionExterna=1 AND l.Activo=1
       AND EXISTS(SELECT 1 FROM dbo.OrdenDiariaModulo om WHERE om.OrdenDiariaId=o.OrdenDiariaId AND om.ModuloId=r.LineaId AND om.Activa=1)
-      AND EXISTS(SELECT 1 FROM dbo.RutaOperacionDiaria rd WHERE rd.OrdenDiariaId=o.OrdenDiariaId AND rd.EstiloOperacionId=r.EstiloOperacionId AND rd.ModuloId=r.LineaId AND rd.Activa=1)
+      -- A new bulk responsibility may use the habitual worker projection until
+      -- its first saved route. Progress still matches its actual order/step/line.
+      -- A retired or moved saved route must never regain access by this fallback.
+      AND (EXISTS(SELECT 1 FROM dbo.RutaOperacionDiaria rd WHERE rd.OrdenDiariaId=o.OrdenDiariaId AND rd.EstiloOperacionId=r.EstiloOperacionId AND rd.ModuloId=r.LineaId AND rd.Activa=1)
+        OR NOT EXISTS(SELECT 1 FROM dbo.RutaOperacionDiaria rd WHERE rd.OrdenDiariaId=o.OrdenDiariaId AND rd.EstiloOperacionId=r.EstiloOperacionId))
     ORDER BY r.OrdenDiariaId,r.EstiloOperacionId,r.LineaId;`)).recordset;
 }
 async function save(scope, value, actorId) {

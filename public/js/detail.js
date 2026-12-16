@@ -3,14 +3,14 @@
  let details=null,orderId=query.get('orderId'),dayId=query.get('dayId'),styleId=query.get('id');
  const action=async work=>{S.message('');try{await work();}catch(error){S.message(error.message);}};
  function renderOrder(){
-  $('style-name').textContent=details.style.code+' · '+details.style.name;$('style-description').textContent=details.style.description||'';
+  $('style-name').textContent=details.style.code+' · '+details.style.name;$('style-description').textContent=[details.style.brand?'Marca: '+details.style.brand:null,details.style.description].filter(Boolean).join(' · ');
   $('back').href='/ordenes.html?dayId='+details.day.id;
   $('order-information').innerHTML=S.metric('Orden diaria #'+details.order.id,S.number(details.order.quantity,0)+' prendas')+S.metric('Jornada',details.day.date+' · '+details.day.name);
   $('assignment-fields').disabled=!details.order.active||!details.day.active;
   $('operations').innerHTML=details.operations.map(op=>{
    const area=details.areas.find(a=>a.id===op.areaId);
    const options=details.modules.filter(m=>op.areaId&&m.active&&(m.areaId==null||m.areaId===op.areaId));
-   return '<article class="operation-editor p-3 border-bottom" data-operation="'+e(op.id)+'"><h3 class="section-title">'+e(op.sequence)+'. '+e(op.name)+'</h3><p class="small muted">'+e(area?.name||'Módulo pendiente: configúralo en Operaciones')+' · SAM '+S.number(op.sam,8)+' min · '+S.number(op.repeats,0)+' ejecuciones/prenda · '+S.number(op.requiredUnits,0)+' unidades requeridas</p><label class="form-label" for="module-'+e(op.id)+'">Línea que ejecuta esta operación</label><select id="module-'+e(op.id)+'" class="form-select mb-3" data-route><option value="">Seleccionar línea…</option>'+options.map(m=>'<option value="'+e(m.id)+'" '+(m.id===op.moduleId?'selected':'')+'>'+e(m.name)+'</option>').join('')+'</select>'+
+   return '<article class="operation-editor p-3 border-bottom" data-operation="'+e(op.id)+'"><h3 class="section-title">'+e(op.sequence)+'. '+e(op.name)+'</h3>'+S.samBadge(op)+'<p class="small muted">'+e(area?.name||'Módulo pendiente: configúralo en Operaciones')+' · SAM '+S.number(op.sam,8)+' min · '+S.number(op.repeats,0)+' ejecuciones/prenda · '+S.number(op.requiredUnits,0)+' unidades requeridas</p><label class="form-label" for="module-'+e(op.id)+'">Línea que ejecuta esta operación</label><select id="module-'+e(op.id)+'" class="form-select mb-3" data-route><option value="">Seleccionar línea…</option>'+options.map(m=>'<option value="'+e(m.id)+'" '+(m.id===op.moduleId?'selected':'')+'>'+e(m.name)+'</option>').join('')+'</select>'+
    (op.workers.length?S.table([
     {label:'Actividad natural',render:w=>e(w.fullName)+(w.natural?'':' <span class="badge text-bg-warning">Revisar asignación anterior</span>')},
     {label:'Eficiencia actual',number:true,render:w=>S.percent(w.efficiency)},
@@ -36,8 +36,8 @@
   if(orderId){await loadOrder();}
   else {
    if(!/^[1-9]\d*$/.test(styleId||''))throw Error('Selecciona un estilo desde la pantalla principal.');
-   const value=await S.api('/api/styles/'+styleId);$('style-name').textContent=value.style.code+' · '+value.style.name;$('style-description').textContent=value.style.description||'';
-   $('operations').innerHTML=S.table([{label:'Operación',render:op=>e(op.name)},{label:'SAM por pieza',number:true,render:op=>S.number(op.sam,8)},{label:'Ejecuciones por prenda',number:true,render:op=>S.number(op.repeats,0)},{label:'Actividades naturales',render:op=>(op.naturalWorkers||[]).map(w=>e(w.fullName)).join(', ')||'Sin cobertura'}],value.operations,'Operaciones del estilo');
+   const value=await S.api('/api/styles/'+styleId);$('style-name').textContent=value.style.code+' · '+value.style.name;$('style-description').textContent=[value.style.brand?'Marca: '+value.style.brand:null,value.style.description].filter(Boolean).join(' · ');
+   $('operations').innerHTML=S.table([{label:'Operación',render:op=>e(op.name)+S.samBadge(op)},{label:'SAM por pieza',number:true,render:op=>S.number(op.sam,8)},{label:'Ejecuciones por prenda',number:true,render:op=>S.number(op.repeats,0)},{label:'Actividades naturales',render:op=>(op.naturalWorkers||[]).map(w=>e(w.fullName)).join(', ')||'Sin cobertura'}],value.operations,'Operaciones del estilo');
    if(dayId){const day=await S.api('/api/days/'+dayId);$('order-links').innerHTML=day.orders.filter(o=>o.styleId===styleId).map(o=>'<a class="btn btn-outline-primary" href="/estilo.html?id='+e(styleId)+'&dayId='+e(dayId)+'&orderId='+e(o.id)+'">Distribuir orden #'+e(o.id)+' · '+S.number(o.quantity,0)+' prendas</a>').join('');}
    $('order-information').innerHTML='<p class="note">Selecciona una orden de este estilo o regístrala desde la pantalla principal para capturar su distribución.</p>';
   }

@@ -28,10 +28,12 @@ function fixture(t) {
     pending = next.catch(() => {}); return next;
   });
   t.mock.method(repository, 'hasUsers', async () => true);
-  t.mock.method(repository, 'userById', async id => { const row = users.get(String(id)); return row && !row.deleted ? { ...row } : null; });
+  t.mock.method(repository, 'userById', async (id, _scope, includeDeleted = false) => { const row = users.get(String(id)); return row && (!row.deleted || includeDeleted) ? { ...row, deletedAt: row.deleted ? row.deletedAt || '2026-12-11T16:30:00.000Z' : null } : null; });
   t.mock.method(repository, 'activeAdministrators', async () => [...users.values()].filter(row => row.role === 'admin' && row.active && !row.deleted).length);
   t.mock.method(repository, 'findUser', async username => { const row = [...users.values()].find(row => row.username === username && !row.deleted); return row ? { ...row } : null; });
-  t.mock.method(repository, 'users', async () => [...users.values()].filter(row => !row.deleted).map(row => ({ ...row, online: row.active && [...sessions.values()].includes(row.id), lastSeenAt: [...sessions.values()].includes(row.id) ? '2026-12-11T15:00:00.000Z' : null })));
+  t.mock.method(repository, 'usernameOwner', async username => { const row = [...users.values()].find(row => row.username.toLowerCase() === username.toLowerCase()); return row ? { id: row.id, active: row.active, deletedAt: row.deleted ? row.deletedAt || '2026-12-11T16:30:00.000Z' : null } : null; });
+  t.mock.method(repository, 'users', async ({ includeDeleted = false } = {}) => [...users.values()].filter(row => !row.deleted || includeDeleted).map(row => ({ ...row, deletedAt: row.deleted ? row.deletedAt || '2026-12-11T16:30:00.000Z' : null, online: !row.deleted && row.active && [...sessions.values()].includes(row.id), lastSeenAt: [...sessions.values()].includes(row.id) ? '2026-12-11T15:00:00.000Z' : null })));
+  t.mock.method(repository, 'restoreUser', async id => { Object.assign(users.get(id), { deleted: false, deletedAt: null, active: false }); events.push({ type: 'restore', id }); });
   t.mock.method(repository, 'createUser', async value => {
     if ([...users.values()].some(row => row.username === value.username)) throw Object.assign(Error('unique constraint'), { number: 2627 });
     const row = { ...value, id: String(Math.max(...[...users.keys()].map(Number)) + 1), active: true };

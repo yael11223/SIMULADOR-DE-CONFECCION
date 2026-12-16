@@ -72,7 +72,7 @@
     actions();
   }
   function summaryHTML(summary) {
-    return '<div class="shift-summary-head"><strong>Orden #' + e(summary.orderId) + ' · ' + e(summary.styleCode) + '</strong>' + badge(summary.state) + '<p class="small muted mt-2">Meta: ' + S.number(summary.goal, 0) + ' prendas · Compromiso: ' + e(summary.deadline || 'Por definir') + (summary.deadline ? ' a las 19:00' : '') + '</p>' + (summary.closedAt ? '<p class="small">Concluida: ' + e(instant(summary.closedAt)) + ' · ' + e(summary.closedBy || '') + '</p>' : '') + '</div>' + S.table([
+    return '<div class="shift-summary-head"><strong>' + e(S.poLabel(summary)) + ' · ' + e(summary.styleCode) + '</strong>' + badge(summary.state) + '<p class="small muted mt-2">Meta: ' + S.number(summary.goal, 0) + ' prendas · Compromiso: ' + e(summary.deadline || 'Por definir') + (summary.deadline ? ' a las 19:00' : '') + '</p>' + (summary.closedAt ? '<p class="small">Concluida: ' + e(instant(summary.closedAt)) + ' · ' + e(summary.closedBy || '') + '</p>' : '') + '</div>' + S.table([
       { label: 'Línea / módulo', render: row => e(S.lineName(row.lineName)) + '<span class="record-subtitle">' + e(row.moduleName) + '</span>' },
       { label: 'Operación', render: row => e(row.name) },
       { label: 'Meta', number: true, render: row => S.number(row.goal, 0) },
@@ -90,7 +90,8 @@
         const id = card.dataset.orderCard, order = snapshot?.orders.find(row => row.id === id), finish = card.querySelector('[data-conclude-order]');
         if (finish) finish.hidden = !user || !canManage(user);
         if (!order || !data) continue;
-        if (!order.active) { card.hidden = true; continue; }
+        card.hidden = false;
+        if (!order.active && !order.waiting) continue;
         const deadline = data.deadlines.find(row => row.orderId === id), node = document.createElement('div'); node.className = 'order-commitment';
         if(finish){finish.disabled=!deadline||Boolean(document.getElementById('orders-list').inert);finish.title=deadline?'':'Define primero la fecha compromiso.';}
         node.innerHTML = '<span class="small muted">Fecha compromiso · 19:00</span><strong>' + e(deadline?.date || 'Por definir') + '</strong>' + (data.canManage ? '<button class="btn btn-sm btn-link p-0" type="button" data-order-deadline="' + e(id) + '">' + (deadline ? 'Cambiar compromiso' : 'Definir compromiso') + '</button>' : '');
@@ -99,12 +100,12 @@
     }
     function render() {
       decorate(); if (!snapshot || !data) return;
-      const container=document.getElementById('orders-list');container.querySelector('[data-no-active-orders]')?.remove();if(!snapshot.orders.some(row=>row.active)){const empty=document.createElement('div');empty.dataset.noActiveOrders='';empty.innerHTML=S.empty('No hay órdenes activas en esta jornada.','Consulta sus cierres en el desplegable de órdenes concluidas.');container.append(empty);}
+      const container=document.getElementById('orders-list');container.querySelector('[data-no-active-orders]')?.remove();if(!snapshot.orders.some(row=>row.active||row.waiting)){const empty=document.createElement('div');empty.dataset.noActiveOrders='';empty.innerHTML=S.empty('No hay órdenes activas en esta jornada.','Consulta sus cierres en el desplegable de órdenes concluidas.');container.append(empty);}
       const legacy = snapshot.orders.filter(order => !order.active && !data.closures.some(row => row.orderId === order.id)).map(order => ({ id: 'legacy-' + order.id, orderId: order.id, state: 'SIN_CIERRE_REGISTRADO', closedAt: null, closedBy: null,
         summary: { orderId: order.id, goal: order.quantity, styleCode: snapshot.styles.find(row => row.id === order.styleId)?.code, state: 'SIN_CIERRE_REGISTRADO', operations: [] } }));
       const rows = [...data.closures, ...legacy]; root.hidden = false;
       root.innerHTML = '<details class="card mt-4"><summary class="card-header">Órdenes concluidas y cierres registrados <span class="badge text-bg-secondary ms-2">' + rows.length + '</span></summary><div>' + S.table([
-        { label: 'Orden / estilo', render: row => '<strong>Orden #' + e(row.orderId) + '</strong><span class="record-subtitle">' + e(row.summary.styleCode || '') + '</span>' },
+        { label: 'Orden / estilo', render: row => '<strong>' + e(S.poLabel(row.summary)) + '</strong><span class="record-subtitle">' + e(row.summary.styleCode || '') + '</span>' },
         { label: 'Estado', render: row => badge(row.state) }, { label: 'Fecha y responsable', render: row => e(instant(row.closedAt)) + '<span class="record-subtitle">' + e(row.closedBy || '') + '</span>' },
         { label: 'Información', render: row => '<button class="btn btn-sm btn-outline-primary" type="button" data-closure="' + e(row.id) + '">Ver información</button>' }
       ], rows, 'Órdenes concluidas e historial de sus cierres') + '</div></details>';
@@ -120,18 +121,18 @@
     document.getElementById('orders-list').addEventListener('click', event => {
       const button = event.target.closest('[data-order-deadline]'); if (!button || !data?.canManage) return;
       const id = button.dataset.orderDeadline, current = data.deadlines.find(row => row.orderId === id);
-      S.ui.modal({ title: 'Fecha compromiso · Orden #' + id, submit: 'Guardar compromiso', body: '<label class="form-label" for="order-commitment-date">Fecha compromiso</label><input id="order-commitment-date" type="date" class="form-control" value="' + e(current?.date || '') + '" required><p class="small muted mt-3 mb-0">El plazo termina a las 19:00 de esta fecha. El cierre posterior quedará registrado con retraso.</p>',
+      S.ui.modal({ title: 'Fecha compromiso · ' + S.poLabel(snapshot.orders.find(row=>row.id===id)||{orderId:id}), submit: 'Guardar compromiso', body: '<label class="form-label" for="order-commitment-date">Fecha compromiso</label><input id="order-commitment-date" type="date" class="form-control" value="' + e(current?.date || '') + '" required><p class="small muted mt-3 mb-0">El plazo termina a las 19:00 de esta fecha. El cierre posterior quedará registrado con retraso.</p>',
         async onSubmit(dialog) { await S.api('/api/daily-orders/' + id + '/deadline', { method: 'PUT', body: JSON.stringify({ date: dialog.querySelector('#order-commitment-date').value }) }); await setDay(snapshot); S.message('Fecha compromiso guardada.', false); }
       });
     });
-    root.addEventListener('click', event => { const button = event.target.closest('[data-closure]'); if (!button) return; const row = root._closures.find(value => value.id === button.dataset.closure); S.ui.modal({ title: 'Información del cierre · Orden #' + row.orderId, readOnly: true, body: summaryHTML(row.summary) }).classList.add('shift-summary-dialog'); });
+    root.addEventListener('click', event => { const button = event.target.closest('[data-closure]'); if (!button) return; const row = root._closures.find(value => value.id === button.dataset.closure); S.ui.modal({ title: 'Información del cierre · ' + S.poLabel(row.summary), readOnly: true, body: summaryHTML(row.summary) }).classList.add('shift-summary-dialog'); });
     return { setDay, decorate };
   }
   async function renderReports(root, date) {
     const session = await S.sessionReady; root.hidden = session.user.role !== 'admin'; if (root.hidden) return;
     try {
       const result = await S.api('/api/progress/day-reports?date=' + encodeURIComponent(date));
-      root.innerHTML = '<h2 class="section-title mt-4">Resumen de fin de jornada · 19:10</h2>' + (result.rows.length ? result.rows.map(row => '<details class="card mb-3"><summary class="card-header">' + e(row.dayName) + ' · ' + e(row.date) + (row.seen ? '' : ' · Nuevo') + '</summary><div class="card-body"><div class="metric-grid mb-3">' + S.metric('Concluidas a tiempo', row.summary.completed) + S.metric('Concluidas con retraso', row.summary.lateCompleted) + S.metric('No concluidas', row.summary.notCompleted) + S.metric('Sin compromiso', row.summary.withoutDeadline) + '</div><div class="shift-report-orders">' + row.summary.orders.map(order => '<details class="shift-report-order"><summary>Orden #' + e(order.orderId) + ' · ' + e(order.styleCode) + ' ' + badge(order.state) + '</summary><div class="mt-3">' + summaryHTML(order) + '</div></details>').join('') + '</div>' + (row.seen ? '' : '<button type="button" class="btn btn-sm btn-outline-primary mt-3" data-report-read="' + e(row.id) + '">Marcar informe como leído</button>') + '</div></details>').join('') : S.empty('No hay un informe de fin de jornada para esta fecha.', 'Se genera a las 19:10 con las órdenes, sus compromisos y la producción reportada por línea y módulo.'));
+      root.innerHTML = '<h2 class="section-title mt-4">Resumen de fin de jornada · 19:10</h2>' + (result.rows.length ? result.rows.map(row => '<details class="card mb-3"><summary class="card-header">' + e(row.dayName) + ' · ' + e(row.date) + (row.seen ? '' : ' · Nuevo') + '</summary><div class="card-body"><div class="metric-grid mb-3">' + S.metric('Concluidas a tiempo', row.summary.completed) + S.metric('Concluidas con retraso', row.summary.lateCompleted) + S.metric('No concluidas', row.summary.notCompleted) + S.metric('Sin compromiso', row.summary.withoutDeadline) + '</div><div class="shift-report-orders">' + row.summary.orders.map(order => '<details class="shift-report-order"><summary>' + e(S.poLabel(order)) + ' · ' + e(order.styleCode) + ' ' + badge(order.state) + '</summary><div class="mt-3">' + summaryHTML(order) + '</div></details>').join('') + '</div>' + (row.seen ? '' : '<button type="button" class="btn btn-sm btn-outline-primary mt-3" data-report-read="' + e(row.id) + '">Marcar informe como leído</button>') + '</div></details>').join('') : S.empty('No hay un informe de fin de jornada para esta fecha.', 'Se genera a las 19:10 con las órdenes, sus compromisos y la producción reportada por línea y módulo.'));
       root.onclick = async event => { const button = event.target.closest('[data-report-read]'); if (!button) return; button.disabled = true; try { await S.api('/api/progress/day-reports/' + button.dataset.reportRead + '/read', { method: 'POST', body: '{}' }); await renderReports(root, date); window.dispatchEvent(new Event('sacop-alerts-updated')); } catch (error) { S.message(error.message); button.disabled = false; } };
     } catch (error) { root.innerHTML = '<p class="small muted">' + e(error.message) + '</p>'; }
   }

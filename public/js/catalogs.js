@@ -26,7 +26,7 @@
   function list() {
     const definition = schema(), query = S.normalize(document.getElementById('catalog-search').value);
     const columns = definition.fields.filter(field => !field.readOnly);
-    const rows = (records[entity] || []).filter(row => S.normalize(columns.map(field => field.reference ? label(field.reference, row[field.name]) : row[field.name]).join(' ')).includes(query));
+    const rows = (records[entity] || []).filter(row => S.matchesSearch(columns.map(field => field.reference ? label(field.reference, row[field.name]) : row[field.name]).join(' '), query));
     document.getElementById('catalog-title').textContent = definition.label;
     document.getElementById('catalog-list').innerHTML = S.table([...columns.map(field => ({ label: field.label, render: row => S.escape(field.type === 'boolean' ? row[field.name] ? 'Sí' : 'No' : field.reference ? label(field.reference, row[field.name]) : row[field.name] ?? 'Sin dato') })), { label: 'Acción', render: row => `<button type="button" class="btn btn-outline-secondary btn-sm" data-edit="${records[entity].indexOf(row)}">Editar</button>` }], rows, definition.label);
     const note = document.getElementById('catalog-note'); note.hidden = entity !== 'habilidades'; note.textContent = 'Marca «Actividad natural o habitual» únicamente para las operaciones que la persona realiza normalmente. Una habilidad adicional no se incluirá automáticamente en el análisis.';

@@ -5,7 +5,7 @@ function skillsState(rows){return JSON.stringify(rows.map(row=>[Number(row.Opera
 function fieldValue(field,value){if(value==null)return null;if(field.type==='decimal')return canonical(value);if(['id','ref','int'].includes(field.type))return String(value);return value;}
 async function save(id,payload,actor){
  if(!['admin','ingenieria'].includes(actor?.role))throw Object.assign(Error('Solo Ingeniería y Administrador pueden editar operaciones con su personal.'),{status:403});
- id=integer(id);object(payload,['values','skills','previous']);object(payload.values,['Codigo','Nombre','Descripcion','SAMPorPieza','AreaId','Activo']);
+ id=integer(id);object(payload,['values','skills','previous']);object(payload.values,['Codigo','Nombre','Descripcion','SAMPorPieza','SAMPorConfirmar','AreaId','Activo']);
  const schema=catalogs.definition('operaciones'),values=Object.keys(payload.values).length?validator.values(schema,payload.values,true):{};
  object(payload.previous,['operation','skills']);object(payload.previous.operation,schema.fields.map(field=>field.name));
  if(!same(payload.previous.operation.OperacionId,id)||!Array.isArray(payload.previous.skills)||payload.previous.skills.length>5000)throw failure('Actualiza la operación antes de guardar.');
@@ -18,7 +18,8 @@ async function save(id,payload,actor){
  return transactions.transaction(async scope=>{
   const records=await require('./admin.service').data(scope),operation=records.operaciones.find(row=>same(row.OperacionId,id));if(!operation)throw Object.assign(Error('La operación no existe.'),{status:404});
   const previous=records.habilidades.filter(row=>same(row.OperacionId,id));
-  for(const field of schema.fields.filter(field=>Object.hasOwn(values,field.name))){
+  const samChanged=Object.hasOwn(values,'SAMPorPieza')||Object.hasOwn(values,'SAMPorConfirmar');
+  for(const field of schema.fields.filter(field=>Object.hasOwn(values,field.name)||samChanged&&['SAMPorPieza','SAMPorConfirmar'].includes(field.name))){
    let original;try{original=fieldValue(field,payload.previous.operation[field.name]);}catch{throw failure('Actualiza los datos de la operación antes de guardar.');}
    if(fieldValue(field,operation[field.name])!==original)throw Object.assign(Error(field.name==='AreaId'?'Otro usuario cambió el módulo de esta operación. Cierra y vuelve a abrir la edición antes de guardar. Tus cambios no se guardaron.':'Otro usuario cambió los datos de esta operación. Cierra y vuelve a abrir la edición antes de guardar. Tus cambios no se guardaron.'),{status:409});
   }

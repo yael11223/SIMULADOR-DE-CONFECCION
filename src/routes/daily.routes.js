@@ -14,6 +14,7 @@ router.get('/days/:id/analyses', controller.history);
 router.get('/days/:id/order-status', require('../controllers/shift.controller').orders);
 router.post('/daily-orders', requireOrderCreator, jsonWrite, controller.createOrder);
 router.get('/daily-orders/availability', controller.lineOccupancy);
+router.post('/daily-orders/:id/queue-position', jsonWrite, controller.moveInQueue);
 router.get('/daily-orders/:id', controller.order);
 router.put('/daily-orders/:id', jsonWrite, controller.updateOrder);
 router.put('/daily-orders/:id/deadline', jsonWrite, require('../controllers/shift.controller').deadline);

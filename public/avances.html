@@ -50,7 +50,8 @@
       <p id="progress-schedule-note" class="progress-explanation"></p>
       <div id="progress-schedule" class="progress-schedule" aria-label="Cortes de la jornada"></div>
       <section id="progress-workspace" class="card mt-4" hidden>
-        <div class="card-header progress-capture-heading"><div><p id="capture-module" class="eyebrow mb-1"></p><h2 id="capture-title" class="section-title mb-1"></h2><p id="capture-window" class="small muted mb-0"></p></div><span id="capture-timer" class="capture-timer" role="status"></span></div>
+        <div class="card-header progress-capture-heading"><div><p id="capture-module" class="eyebrow mb-1"></p><h2 id="capture-title" class="section-title mb-1"></h2><p id="capture-window" class="small muted mb-0"></p></div><div class="d-flex flex-wrap align-items-center gap-2"><span id="capture-timer" class="capture-timer" role="status"></span><button id="authorize-late-capture" type="button" class="btn btn-sm btn-outline-primary" hidden><i class="bi bi-unlock me-1" aria-hidden="true"></i>Autorizar 10 minutos</button></div></div>
+        <div id="late-capture-notice" class="alert alert-warning m-3 mb-0" role="status" hidden></div>
         <div class="progress-capture-summary"><span id="capture-completion"></span><span>Captura el <strong>total acumulado de prendas de hoy</strong>. Escribe 0 si todavía no hubo avance.</span></div>
         <div id="capture-production" aria-live="polite"></div>
         <div class="toolbar"><div class="search-control"><i class="bi bi-search" aria-hidden="true"></i><input id="capture-search" class="form-control" type="search" placeholder="Buscar orden, operación u operario" aria-label="Buscar en las operaciones del módulo"></div></div>

@@ -35,9 +35,9 @@ function worked(date, instant, config, moduleId) {
   return String(end - 420 - overlap(minute(meal.time), 30) - overlap(minute(config.breakTime), 15));
 }
 function protection(usage, now) {
-  return usage.periods.filter(period => period.captures || period.alerts || clock.state(period, now) === 'ABIERTO').map(period => ({
+  return usage.periods.filter(period => period.captures || period.alerts || period.authorizations || clock.state(period, now) === 'ABIERTO').map(period => ({
     number: period.number, opensAt: period.opensAt,
-    reason: period.captures ? 'Tiene capturas registradas' : period.alerts ? 'Tiene alertas registradas' : 'La ventana de captura está abierta'
+    reason: period.captures ? 'Tiene capturas registradas' : period.alerts ? 'Tiene alertas registradas' : period.authorizations ? 'Tiene autorizaciones de captura fuera de horario' : 'La ventana de captura está abierta'
   }));
 }
 async function settings(input, actor) {
@@ -47,7 +47,7 @@ async function settings(input, actor) {
   const modules = external.calendarModules(snapshot, await progress.modules()), saved = await repository.calendar(dayId, date), usage = await repository.calendarUsage(dayId, date);
   const now = clock.now(), today = clock.today(now), protectedPeriods = protection(usage, now), hasSchedule = Boolean(saved || usage.periods.length);
   const readOnlyReason = date < today ? 'Los horarios de días anteriores son de consulta.' : usage.reports ? 'La jornada ya tiene un resumen final registrado.' : '';
-  const deleteReason = readOnlyReason || (protectedPeriods.length ? 'Hay bihorarios con capturas, alertas o una ventana abierta. Su horario debe conservarse.' : '');
+  const deleteReason = readOnlyReason || (protectedPeriods.length ? 'Hay bihorarios con capturas, alertas, autorizaciones o una ventana abierta. Su horario debe conservarse.' : '');
   return { dayId, date, today, serverTime: now.toISOString(), canManage: canManage(actor), readOnlyReason, protectedPeriods,
     hasSchedule, canDelete: canManage(actor) && hasSchedule && !deleteReason, deleteReason,
     modules, version: saved?.version || null, config: saved?.config || { breakTime: '', meals: modules.map(row => ({ moduleId: row.id, time: '' })), cuts: ['09:00', '11:00', '13:00', '15:00', '17:00', '19:00'] }, start: '07:00', end: '19:00', netMinutes: '675' };
@@ -64,7 +64,7 @@ async function save(input, actor) {
     const usage = await repository.calendarUsage(value.dayId, value.date, scope), proposed = periods(value.date, value.config);
     if (usage.reports) throw Object.assign(Error('La jornada ya tiene un resumen final. Su horario debe conservarse.'), { status: 409 });
     for (const period of protection(usage, clock.now())) {
-      if (proposed[period.number - 1]?.opensAt !== period.opensAt) throw Object.assign(Error('No puedes cambiar la hora ni la numeración de un bihorario con capturas, alertas o una ventana abierta. Los demás cortes sin registros sí pueden corregirse.'), { status: 409 });
+      if (proposed[period.number - 1]?.opensAt !== period.opensAt) throw Object.assign(Error('No puedes cambiar la hora ni la numeración de un bihorario con capturas, alertas, autorizaciones o una ventana abierta. Los demás cortes sin registros sí pueden corregirse.'), { status: 409 });
     }
     await repository.saveCalendar(value.dayId, value.date, value.config, actor.id, scope);
     await repository.replacePeriods(value.dayId, value.date, proposed, scope);
@@ -82,7 +82,7 @@ async function remove(input, actor) {
     const saved = await repository.calendar(dayId, date, scope), usage = await repository.calendarUsage(dayId, date, scope);
     if ((saved?.version || null) !== version) throw Object.assign(Error('Otro usuario cambió el horario. Actualiza antes de eliminarlo.'), { status: 409 });
     if (!saved && !usage.periods.length) throw Object.assign(Error('No hay un horario publicado para esa fecha.'), { status: 404 });
-    if (usage.reports || protection(usage, clock.now()).length) throw Object.assign(Error('No puedes eliminar un horario con capturas, alertas, un resumen final o un bihorario abierto.'), { status: 409 });
+    if (usage.reports || protection(usage, clock.now()).length) throw Object.assign(Error('No puedes eliminar un horario con capturas, alertas, autorizaciones, un resumen final o un bihorario abierto.'), { status: 409 });
     try { await repository.deleteCalendar(dayId, date, scope); }
     catch (error) { if (error.number === 547) throw Object.assign(Error('El horario tiene registros vinculados y debe conservarse.'), { status: 409 }); throw error; }
     return { deleted: true, dayId, date, message: 'Horario eliminado. Las órdenes y sus asignaciones se conservaron. Publica un nuevo horario para habilitar las capturas.' };

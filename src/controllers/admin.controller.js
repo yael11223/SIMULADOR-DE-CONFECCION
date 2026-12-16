@@ -6,6 +6,7 @@ module.exports={
  workerLoads:wrap(req=>require('../services/worker-load.service').preview(req.method==='GET'?{dayId:req.query.dayId}:req.body)),
  saveWorkerLoads:wrap(req=>require('../services/worker-load.service').save(req.body)),
  balanceWorkerLoads:wrap(req=>require('../services/worker-load.service').balance(req.body)),
+ savePreparation:wrap(req=>require('../services/worker-load.service').savePreparation(req.body,req.auth.user)),
  operations:wrap(req=>service.operations(req.query.minutes)),
  operationCode:wrap(req=>require('../services/operation-code.service').preview({name:req.query.name,moduleId:req.query.moduleId})),
  worker:wrap(req=>service.worker(req.params.id)),removeWorker:wrap(req=>service.removeWorker(req.params.id)),skills:wrap(req=>service.saveSkills(req.params.id,req.body)),removeSkill:wrap(req=>service.removeSkill(req.params.id,req.params.operationId)),

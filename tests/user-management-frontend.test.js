@@ -14,11 +14,11 @@ async function browser(t) {
       calls.push({ url, method, input });
       if (url === '/api/auth/session') value = { ...await auth.session('A'.repeat(43)), serverTime: '2026-12-11T18:00:00.000Z' };
       else if (url === '/api/notifications') value = { feeds: {}, unavailable: [] };
-      else if (url === '/api/auth/users') value = method === 'POST' ? await auth.createUser(input) : await auth.users();
+      else if (new URL(url, 'http://localhost:3000').pathname === '/api/auth/users') value = method === 'POST' ? await auth.createUser(input) : await auth.users({ includeDeleted: new URL(url, 'http://localhost:3000').searchParams.get('includeDeleted') === 'true' });
       else {
-        const match = url.match(/^\/api\/auth\/users\/(\d+)(\/password|\/status)?$/); if (!match) throw Error('Solicitud no prevista: ' + url);
+        const match = url.match(/^\/api\/auth\/users\/(\d+)(\/password|\/status|\/restore)?$/); if (!match) throw Error('Solicitud no prevista: ' + url);
         const action = match[2] === '/password' ? auth.changePassword : match[2] === '/status' ? auth.setActive : auth.updateUser;
-        value = await action(match[1], input, f.actors.A);
+        value = match[2] === '/restore' ? await auth.restoreUser(match[1], f.actors.A) : await action(match[1], input, f.actors.A);
       }
       return { ok: true, status: 200, json: async () => ({ data: value }) };
     } catch (error) { return { ok: false, status: error.status || 503, json: async () => ({ message: error.message }) }; }
@@ -90,6 +90,47 @@ test('crear cuentas sigue funcionando con los campos de contraseña compartidos'
     f.document.getElementById('new-user').click();
     for (const [id, value] of Object.entries({ 'account-name': 'Cuenta de prueba', 'account-username': 'cuenta.nueva', 'account-role': 'ingenieria', 'account-password': 'nueva123', 'account-confirm': 'nueva123' })) f.enter(id, value);
     await f.submit(); assert.equal(f.document.querySelector('dialog'), null); assert.equal(f.users.size, 6);
-    assert.equal(f.document.querySelectorAll('#users-list tbody tr').length, 6);
+    assert.equal(f.document.querySelectorAll('#users-list tbody tr').length, 1);
+    assert.equal(f.document.getElementById('user-search').value, 'cuenta.nueva');
+    f.enter('user-search', ''); assert.equal(f.document.querySelectorAll('#users-list tbody tr').length, 6);
+  } finally { f.dom.window.close(); }
+});
+test('las eliminadas se consultan aparte y restaurar requiere confirmar antes de volver como desactivada', async t => {
+  const f = await browser(t);
+  try {
+    Object.assign(f.users.get('102'), { active: false, deleted: true });
+    f.document.getElementById('refresh-users').click(); await drain();
+    assert.equal(f.document.querySelector('[data-edit-user="102"]'), null);
+    f.enter('user-status-filter', 'deleted');
+    assert.match(f.document.getElementById('users-list').textContent, /ingenieria.prueba/);
+    assert.equal(f.document.querySelector('[data-user-status="102"]'), null);
+    f.document.querySelector('[data-restore-user="102"]').click();
+    assert.match(f.document.querySelector('dialog').textContent, /cuenta desactivada/);
+    f.document.querySelector('[data-modal-close]').click(); assert.equal(f.users.get('102').deleted, true);
+    f.document.querySelector('[data-restore-user="102"]').click(); await f.submit();
+    assert.equal(f.users.get('102').deleted, false); assert.equal(f.users.get('102').active, false);
+    assert.equal(f.document.getElementById('user-status-filter').value, 'inactive');
+    assert.equal(f.document.querySelector('[data-user-status="102"]').textContent, 'Activar');
+    assert.equal(f.calls.find(row => row.url.endsWith('/102/restore')).method, 'POST');
+  } finally { f.dom.window.close(); }
+});
+test('crear una cuenta con filtros previos la muestra inmediatamente', async t => {
+  const f = await browser(t);
+  try {
+    f.enter('user-role-filter', 'admin'); f.enter('user-connection-filter', 'online'); f.enter('user-status-filter', 'active'); f.enter('user-search', 'sin coincidencias');
+    f.document.getElementById('new-user').click();
+    for (const [id, value] of Object.entries({ 'account-name': 'Persona nueva', 'account-username': 'persona.nueva', 'account-role': 'ingenieria', 'account-password': 'nueva123', 'account-confirm': 'nueva123' })) f.enter(id, value);
+    await f.submit();
+    assert.equal(f.document.querySelector('dialog'), null); assert.match(f.document.getElementById('users-list').textContent, /persona.nueva/);
+    assert.equal(f.document.getElementById('user-role-filter').value, ''); assert.equal(f.document.getElementById('user-connection-filter').value, ''); assert.equal(f.document.getElementById('user-status-filter').value, '');
+  } finally { f.dom.window.close(); }
+});
+test('el intento de recrear una eliminada conserva el formulario y orienta a restaurarla', async t => {
+  const f = await browser(t);
+  try {
+    Object.assign(f.users.get('102'), { active: false, deleted: true }); f.document.getElementById('new-user').click();
+    for (const [id, value] of Object.entries({ 'account-name': 'Persona de prueba', 'account-username': 'ingenieria.prueba', 'account-role': 'ingenieria', 'account-password': 'nueva123', 'account-confirm': 'nueva123' })) f.enter(id, value);
+    await f.submit(); assert.ok(f.document.querySelector('dialog')); assert.match(f.document.getElementById('modal-feedback').textContent, /Cuentas eliminadas/);
+    assert.equal(f.users.size, 5); assert.equal(f.users.get('102').deleted, true); assert.equal(f.document.getElementById('modal-submit').disabled, false);
   } finally { f.dom.window.close(); }
 });

@@ -32,7 +32,7 @@
     <div id="user-stats" class="admin-stats"></div>
     <section class="card">
       <div class="toolbar">
-        <div class="search-control"><i class="bi bi-search" aria-hidden="true"></i><input id="user-search" class="form-control" type="search" placeholder="Nombre o usuario" aria-label="Buscar usuarios"></div>
+        <div class="search-control"><i class="bi bi-search" aria-hidden="true"></i><input id="user-search" class="form-control" type="search" placeholder="Nombre, usuario o rol" aria-label="Buscar usuarios"></div>
         <select id="user-role-filter" class="form-select" aria-label="Filtrar por rol">
           <option value="">Todos los roles</option>
           <option value="admin">Administrador</option>
@@ -46,16 +46,17 @@
           <option value="offline">Sin conexión</option>
         </select>
         <select id="user-status-filter" class="form-select" aria-label="Filtrar por estado de la cuenta">
-          <option value="">Todos los estados</option>
+          <option value="">Activas y desactivadas</option>
           <option value="active">Cuentas activas</option>
           <option value="inactive">Cuentas desactivadas</option>
+          <option value="deleted">Cuentas eliminadas</option>
         </select>
         <button id="refresh-users" class="btn btn-outline-secondary" type="button">Actualizar</button>
       </div>
       <p id="user-presence-summary" class="small muted px-4 mb-3" role="status"></p>
       <div id="users-list"></div>
     </section>
-    <p class="users-note"><i class="bi bi-shield-check" aria-hidden="true"></i>Las contraseñas no se pueden consultar. Desactivar una cuenta suspende su acceso y conserva su historial; puedes reactivarla cuando lo necesites.</p>
+    <p class="users-note"><i class="bi bi-shield-check" aria-hidden="true"></i>Las contraseñas no se pueden consultar. Las cuentas eliminadas conservan su historial y reservan su usuario; puedes encontrarlas en Cuentas eliminadas y restaurarlas. Vuelven desactivadas hasta que el Administrador permita nuevamente el acceso.</p>
     <footer>SACOP · Administración de usuarios</footer>
   </main>
 </body>

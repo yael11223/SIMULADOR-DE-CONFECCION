@@ -69,23 +69,42 @@ async function captures(dayId, date, scope) {
     CONVERT(varchar(20),c.AreaId) AS moduleId,CONVERT(varchar(20),c.LineaId) AS lineId,
     CONVERT(varchar(20),c.CantidadPrendas) AS quantity,CONVERT(varchar(20),c.Version) AS version,
     CONVERT(varchar(20),c.UsuarioId) AS userId,u.Nombre AS capturedBy,c.OperariosJSON AS workersJSON,
-    CONVERT(varchar(33),c.ActualizadoEnUTC,126)+'Z' AS updatedAt
+    CONVERT(varchar(33),c.ActualizadoEnUTC,126)+'Z' AS updatedAt,c.CapturadaEnVentana AS onTime,
+    CONVERT(varchar(20),c.AutorizacionId) AS authorizationId,a.Motivo AS authorizationReason,au.Nombre AS authorizedBy,
+    CONVERT(varchar(33),a.AutorizadoEnUTC,126)+'Z' AS authorizedAt,CONVERT(varchar(33),a.VenceEnUTC,126)+'Z' AS authorizationExpiresAt
     FROM dbo.CapturaProduccion c JOIN dbo.CorteProduccion p ON p.CorteId=c.CorteId JOIN dbo.UsuarioSistema u ON u.UsuarioId=c.UsuarioId
+    LEFT JOIN dbo.AutorizacionCapturaExtemporanea a ON a.AutorizacionId=c.AutorizacionId LEFT JOIN dbo.UsuarioSistema au ON au.UsuarioId=a.AutorizadoPor
     WHERE p.JornadaId=@day AND p.FechaCaptura=@date ORDER BY p.Numero,c.LineaId,c.OrdenDiariaId,c.EstiloOperacionId;`)).recordset;
 }
 async function saveCapture(scope, periodId, row, actorId) {
   const sql = database.getSql(), req = await request(scope);
-  for (const [name, value] of Object.entries({ period: periodId, order: row.orderId, operation: row.styleOperationId, module: row.moduleId, line: row.lineId, user: actorId, version: row.version, quantity: row.quantity })) id(req, name, value);
+  for (const [name, value] of Object.entries({ period: periodId, order: row.orderId, operation: row.styleOperationId, module: row.moduleId, line: row.lineId, user: actorId, version: row.version, quantity: row.quantity, authorization: row.authorizationId })) id(req, name, value);
   req.input('workers', sql.NVarChar(sql.MAX), JSON.stringify(row.workers));
   if (row.version == null) {
-    await req.query(`INSERT dbo.CapturaProduccion(CorteId,OrdenDiariaId,EstiloOperacionId,AreaId,LineaId,UsuarioId,CantidadPrendas,OperariosJSON)
-      VALUES(@period,@order,@operation,@module,@line,@user,@quantity,@workers);`);
+    await req.query(`INSERT dbo.CapturaProduccion(CorteId,OrdenDiariaId,EstiloOperacionId,AreaId,LineaId,UsuarioId,CantidadPrendas,OperariosJSON,AutorizacionId,CapturadaEnVentana)
+      VALUES(@period,@order,@operation,@module,@line,@user,@quantity,@workers,@authorization,CASE WHEN @authorization IS NULL THEN 1 ELSE 0 END);`);
   } else {
     const result = await req.query(`UPDATE dbo.CapturaProduccion SET AreaId=@module,LineaId=@line,UsuarioId=@user,
-      CantidadPrendas=@quantity,OperariosJSON=@workers,Version=Version+1,ActualizadoEnUTC=SYSUTCDATETIME()
+      CantidadPrendas=@quantity,OperariosJSON=@workers,AutorizacionId=@authorization,Version=Version+1,ActualizadoEnUTC=SYSUTCDATETIME()
       WHERE CorteId=@period AND OrdenDiariaId=@order AND EstiloOperacionId=@operation AND LineaId=@line AND Version=@version;SELECT @@ROWCOUNT AS changed;`);
     if (!result.recordset[0].changed) throw Object.assign(new Error('La captura cambió en otra ventana. Actualiza antes de guardar.'), { status: 409 });
   }
+}
+async function lateAuthorizations(dayId, date, scope) {
+  const req = await request(scope); id(req, 'day', dayId); req.input('date', database.getSql().Date, date);
+  return (await req.query(`SELECT CONVERT(varchar(20),a.AutorizacionId) AS id,CONVERT(varchar(20),a.CorteId) AS periodId,
+    CONVERT(varchar(20),a.AreaId) AS moduleId,CONVERT(varchar(20),a.LineaId) AS lineId,
+    CONVERT(varchar(20),a.AutorizadoPor) AS authorizedById,u.Nombre AS authorizedBy,a.Motivo AS reason,
+    CONVERT(varchar(33),a.AutorizadoEnUTC,126)+'Z' AS authorizedAt,CONVERT(varchar(33),a.VenceEnUTC,126)+'Z' AS expiresAt
+    FROM dbo.AutorizacionCapturaExtemporanea a JOIN dbo.CorteProduccion p ON p.CorteId=a.CorteId JOIN dbo.UsuarioSistema u ON u.UsuarioId=a.AutorizadoPor
+    WHERE p.JornadaId=@day AND p.FechaCaptura=@date ORDER BY a.AutorizacionId DESC;`)).recordset;
+}
+async function saveLateAuthorization(scope, value, actorId) {
+  const req = await request(scope), sql = database.getSql();
+  for (const [name, item] of Object.entries({ period: value.periodId, module: value.moduleId, line: value.lineId, actor: actorId })) id(req, name, item);
+  req.input('reason', sql.NVarChar(500), value.reason).input('authorized', sql.VarChar(30), utc(value.authorizedAt)).input('expires', sql.VarChar(30), utc(value.expiresAt));
+  await req.query(`INSERT dbo.AutorizacionCapturaExtemporanea(CorteId,AreaId,LineaId,AutorizadoPor,Motivo,AutorizadoEnUTC,VenceEnUTC)
+    VALUES(@period,@module,@line,@actor,@reason,CONVERT(datetime2(3),@authorized,126),CONVERT(datetime2(3),@expires,126));`);
 }
 async function findAlert(scope, date, userId, opensAt) {
   const sql = database.getSql(), req = await request(scope); id(req, 'user', userId);
@@ -128,4 +147,4 @@ async function readAlert(scope, alertId, userId) {
   await req.query(`IF NOT EXISTS(SELECT 1 FROM dbo.LecturaAlertaCorteProduccion WHERE AlertaId=@alert AND UsuarioId=@user)
     INSERT dbo.LecturaAlertaCorteProduccion(AlertaId,UsuarioId) VALUES(@alert,@user);`);
 }
-module.exports = { transaction, lockDay: (scope, dayId) => lock(scope, 'SACOP:day:' + dayId), days, modules, lines, leaders, user, saveModule, periods, createPeriods, captures, saveCapture, findAlert, alertCount, insertAlert, alerts, alertById, readAlert };
+module.exports = { transaction, lockDay: (scope, dayId) => lock(scope, 'SACOP:day:' + dayId), days, modules, lines, leaders, user, saveModule, periods, createPeriods, captures, saveCapture, lateAuthorizations, saveLateAuthorization, findAlert, alertCount, insertAlert, alerts, alertById, readAlert };

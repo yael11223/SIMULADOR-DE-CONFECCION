@@ -14,6 +14,11 @@ const external = require('../utils/external-preparations');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const key = row => row.orderId + ':' + row.styleOperationId;
 const receivesAlerts = actor => ['admin', 'administrativos'].includes(actor.role);
+const capturesProduction = actor => ['admin', 'lideres-linea'].includes(actor?.role);
+const authorizesLateCapture = actor => actor?.role === 'admin';
+const lateWindowOpen = (period, now) => Boolean(period?.lateCapture && clock.state(period, now) === 'CERRADO'
+  && Date.parse(period.lateCapture.authorizedAt) <= now.getTime() && now.getTime() < Date.parse(period.lateCapture.expiresAt));
+const captureWindowOpen = (period, now) => Boolean(period && (clock.state(period, now) === 'ABIERTO' || lateWindowOpen(period, now)));
 const parse = value => JSON.parse(value || '[]');
 
 function referencePeriods(periods, date, calendar, moduleId, ready) {
@@ -50,8 +55,8 @@ async function metadata(actor) {
   const responsibilities = await externalRepository.responsibilities(null), own = leaders.find(row => row.userId === actor.id);
   const allowed = allowedModules(modules, actor, own, responsibilities);
   return { days, lines: allowedLines(lines, actor, own, responsibilities), modules: allowed,
-    assigned: actor.role !== 'lideres-linea' || allowed.length > 0, canCapture: actor.role === 'lideres-linea',
-    receivesAlerts: receivesAlerts(actor), canManageCalendar: shiftCalendar.canManage(actor), today: clock.today(clock.now()), serverTime: clock.now().toISOString(), timeZone: clock.TIME_ZONE };
+    assigned: actor.role !== 'lideres-linea' || allowed.length > 0, canCapture: capturesProduction(actor),
+    receivesAlerts: receivesAlerts(actor), canAuthorizeLateCapture: authorizesLateCapture(actor), canManageCalendar: shiftCalendar.canManage(actor), today: clock.today(clock.now()), serverTime: clock.now().toISOString(), timeZone: clock.TIME_ZONE };
 }
 const ownExternal = (responsibilities, actor) => responsibilities.filter(row => row.leaderId === actor.id && row.leaderName);
 function allowedModules(modules, actor, own, responsibilities) {
@@ -81,7 +86,7 @@ async function ensurePeriods(scope, snapshot, date) {
 }
 function operations(snapshot, records, moduleId) {
   if (!snapshot.orders.some(row => row.active)) return [];
-  const plan = workloads.build(snapshot, records, { dayId: snapshot.day.id });
+  const plan = workloads.activeProjection(snapshot, records, { dayId: snapshot.day.id });
   const activeStyles = new Set(snapshot.styles.filter(row => row.active).map(row => row.id));
   const orders = new Map(snapshot.orders.filter(row => row.active && activeStyles.has(row.styleId)).map(row => [row.id, row]));
   const steps = new Map(snapshot.operations.filter(row => row.active && (moduleId == null || row.areaId === moduleId)).map(row => [row.id, row]));
@@ -89,7 +94,7 @@ function operations(snapshot, records, moduleId) {
   return plan.operations.filter(row => orders.has(row.orderId) && steps.has(row.styleOperationId)).map(row => {
     const order = orders.get(row.orderId), step = steps.get(row.styleOperationId), style = styles.get(order.styleId);
     const saved = snapshot.routes.some(route => route.active && route.orderId === row.orderId && route.styleOperationId === row.styleOperationId);
-    return { orderId: row.orderId, styleOperationId: row.styleOperationId, operationId: row.operationId,
+    return { orderId: row.orderId, poNumber: order.poNumber || null, styleOperationId: row.styleOperationId, operationId: row.operationId, startedAt: order.startedAt || null,
       moduleId: step.areaId, lineId: row.moduleId, lineName: snapshot.modules.find(line => line.id === row.moduleId)?.name || 'Línea por definir',
       styleCode: style.code, styleName: style.name, sequence: step.sequence, code: step.code, name: step.name, goal: String(order.quantity),
       responsibilitySource: saved ? 'ASIGNACION_ORDEN' : 'DISTRIBUCION_HABITUAL',
@@ -110,19 +115,24 @@ async function build(scope, input, actor) {
   if (actor.role === 'lideres-linea' && input.lineId && !activeLines.some(row => row.id === input.lineId)) throw fail(403, 'Solo puedes capturar las operaciones y líneas que tienes asignadas.');
   if (!lineId || !activeLines.some(row => row.id === lineId)) throw failure('Selecciona una línea de producción activa.');
   const records = await admin.data(scope), allRows = scopedRows(operations(snapshot, records, moduleId), allModules, actor, own, responsibilities), rows = allRows.filter(row => row.lineId === lineId);
-  const periods = await ensurePeriods(scope, snapshot, input.date), captures = await repository.captures(input.dayId, input.date, scope);
+  const originalPeriods = await ensurePeriods(scope, snapshot, input.date), captures = await repository.captures(input.dayId, input.date, scope);
+  const authorizations = await repository.lateAuthorizations(input.dayId, input.date, scope);
+  const periods = originalPeriods.map(period => ({ ...period, lateCapture: authorizations.find(row => row.periodId === period.id && row.moduleId === moduleId && row.lineId === lineId) || null }));
   const calendar = await shiftRepository.calendar(input.dayId, input.date, scope);
   const now = clock.now();
   const revision = createHash('sha256').update(JSON.stringify({ actor: actor.id, date: input.date, dayId: input.dayId, moduleId, lineId, own: own?.assignedAt, external: ownExternal(responsibilities, actor), active: snapshot.day.active, rows })).digest('hex');
-  const exposed = rows.map(row => ({ ...row, reports: captures.filter(capture => key(capture) === key(row) && capture.moduleId === moduleId && capture.lineId === lineId).map(capture => ({ periodId: capture.periodId, periodNumber: capture.periodNumber, quantity: capture.quantity, version: capture.version, capturedBy: capture.capturedBy, updatedAt: capture.updatedAt, workers: parse(capture.workersJSON) })) }));
+  const exposed = rows.map(row => ({ ...row, reports: captures.filter(capture => key(capture) === key(row) && capture.moduleId === moduleId && capture.lineId === lineId).map(capture => ({ periodId: capture.periodId, periodNumber: capture.periodNumber, quantity: capture.quantity, version: capture.version, capturedBy: capture.capturedBy, updatedAt: capture.updatedAt, workers: parse(capture.workersJSON),
+    lateCapture: capture.authorizationId ? { id: capture.authorizationId, authorizedBy: capture.authorizedBy, reason: capture.authorizationReason, authorizedAt: capture.authorizedAt, expiresAt: capture.authorizationExpiresAt } : null })) }));
   return { date: input.date, day: { ...snapshot.day, minutes: periods[0]?.duration || snapshot.day.minutes }, modules: allowed, moduleId,
     moduleName: allowed.find(row => row.id === moduleId).name, lineId, lineName: activeLines.find(row => row.id === lineId).name,
     lines: activeLines.map(line => ({ id: line.id, name: line.name, operationCount: allRows.filter(row => row.lineId === line.id).length })),
     unassignedLineCount: allRows.filter(row => row.lineId == null).length, calendar: calendar?.config || null, scheduleReady: periods.some(row => row.id), revision, serverTime: now.toISOString(), timeZone: clock.TIME_ZONE,
-    canCapture: actor.role === 'lideres-linea' && snapshot.day.active && input.date === clock.today(now), operations: exposed,
-    progress: productionReport.build(exposed, referencePeriods(periods, input.date, calendar, moduleId, Boolean(calendar) || periods.some(row => row.id)), calendar ? '675' : periods[0]?.duration || snapshot.day.minutes, now),
+    canCapture: capturesProduction(actor) && snapshot.day.active && input.date === clock.today(now), operations: exposed,
+    canAuthorizeLateCapture: authorizesLateCapture(actor) && snapshot.day.active && input.date === clock.today(now),
+    progress: productionReport.build(exposed, referencePeriods(periods, input.date, calendar, moduleId, Boolean(calendar) || periods.some(row => row.id)), calendar ? '675' : periods[0]?.duration || snapshot.day.minutes, now, calendar?.config),
     periods: periods.map(period => { const reported = exposed.filter(row => row.reports.some(report => report.periodId === period.id)).length;
-      return { ...period, state: clock.state(period, now), expected: rows.length, reported, pending: rows.length - reported, complete: rows.length > 0 && reported === rows.length }; }) };
+      const expected = exposed.filter(row => !row.startedAt || Date.parse(row.startedAt) < Date.parse(period.closesAt)).length;
+      return { ...period, state: clock.state(period, now), expected, reported, pending: expected - reported, complete: expected > 0 && reported === expected }; }) };
 }
 async function context(input, actor) {
   const value = validate.selection(input);
@@ -193,19 +203,20 @@ async function overview(input, actor) {
       unassignedLineCount: allRows.filter(row => row.lineId == null).length,
       calendar: calendar?.config || null, scheduleReady: stored.length>0||Boolean(calendar),
       modules: modules.filter(module => !module.external || rows.some(row => row.moduleId === module.id)).map(module => ({ id: module.id, name: module.name, ...productionReport.build(exposed.filter(row => row.moduleId === module.id),
-        referencePeriods(periods, date, calendar, module.id, Boolean(calendar) || stored.length > 0), calendar ? '675' : minutes, now) })) };
+        referencePeriods(periods, date, calendar, module.id, Boolean(calendar) || stored.length > 0), calendar ? '675' : minutes, now, calendar?.config) })) };
   });
 }
 async function save(input, actor) {
-  if (actor.role !== 'lideres-linea') throw fail(403, 'La captura de producción corresponde al líder del módulo.');
+  if (!capturesProduction(actor)) throw fail(403, 'La captura de producción corresponde al Líder de línea o al Administrador.');
   const value = validate.capture(input);
   return repository.transaction(value.dayId, async scope => {
     const data = await build(scope, value, actor), period = data.periods.find(row => row.id === value.periodId);
-    if (!data.canCapture || !period || clock.state(period, clock.now()) !== 'ABIERTO') throw fail(409, 'El corte está cerrado. Solo puedes capturar durante sus primeros 10 minutos.');
+    if (!data.canCapture || !captureWindowOpen(period, clock.now())) throw fail(409, 'El corte está cerrado. Solo puedes capturar durante sus primeros 10 minutos o con una autorización vigente del Administrador.');
     if (data.revision !== value.revision) throw fail(409, 'Las operaciones o sus responsables cambiaron. Actualiza antes de capturar.');
     for (const item of value.operations) {
       const row = data.operations.find(row => key(row) === key(item));
       if (!row) throw fail(403, 'La operación no está activa en una orden de la línea y el módulo seleccionados.');
+      if (row.startedAt && Date.parse(row.startedAt) >= Date.parse(period.closesAt)) throw fail(409, 'La PO inició después de este bihorario. No se puede capturar en un corte anterior.');
       const current = row.reports.find(report => report.periodId === period.id);
       if ((current?.version ?? null) !== item.version) throw fail(409, 'La captura cambió en otra ventana. Actualiza antes de guardar.');
       const before = row.reports.filter(report => report.periodNumber < period.number), after = row.reports.filter(report => report.periodNumber > period.number);
@@ -213,11 +224,29 @@ async function save(input, actor) {
     }
     for (const item of value.operations) {
       const row = data.operations.find(row => key(row) === key(item));
-      await repository.saveCapture(scope, period.id, { ...item, moduleId: data.moduleId, lineId: row.lineId, workers: row.workers }, actor.id);
+      await repository.saveCapture(scope, period.id, { ...item, moduleId: data.moduleId, lineId: row.lineId, workers: row.workers, authorizationId: lateWindowOpen(period, clock.now()) ? period.lateCapture.id : null }, actor.id);
     }
     const context = await build(scope, value, actor);
-    if (clock.state(period, clock.now()) !== 'ABIERTO') throw fail(409, 'La ventana terminó antes de completar el guardado. No se registraron cambios.');
+    if (!captureWindowOpen(period, clock.now())) throw fail(409, 'La ventana terminó antes de completar el guardado. No se registraron cambios.');
     return { saved: true, count: value.operations.length, context };
+  });
+}
+async function authorizeLateCapture(input, actor) {
+  if (!authorizesLateCapture(actor)) throw fail(403, 'Solo el Administrador puede autorizar capturas fuera de horario.');
+  const value = validate.lateCapture(input);
+  if (value.date !== clock.today(clock.now())) throw failure('Solo puedes autorizar bihorarios del día actual.');
+  return repository.transaction(value.dayId, async scope => {
+    const current = await repository.user(actor.id, scope);
+    if (!current?.active || current.role !== 'admin') throw fail(403, 'Solo un Administrador activo puede autorizar capturas fuera de horario.');
+    const snapshot = await daily.snapshot(value.dayId, scope);
+    if (!snapshot) throw fail(404, 'La jornada ya no existe.');
+    if (!snapshot.day.active) throw fail(409, 'La jornada debe estar activa para autorizar una captura.');
+    const data = await build(scope, value, actor), period = data.periods.find(row => row.id === value.periodId), now = clock.now();
+    if (!data.canAuthorizeLateCapture || !period || clock.state(period, now) !== 'CERRADO' || !period.expected) throw fail(409, 'Selecciona un bihorario cerrado con operaciones activas de este módulo y línea.');
+    if (data.revision !== value.revision) throw fail(409, 'Las operaciones o sus responsables cambiaron. Actualiza antes de autorizar.');
+    if (lateWindowOpen(period, now)) throw fail(409, 'Este bihorario ya tiene una autorización vigente. No se amplió su vencimiento.');
+    await repository.saveLateAuthorization(scope, { ...value, authorizedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 10 * 60000).toISOString() }, actor.id);
+    return { authorized: true, minutes: 10, context: await build(scope, value, actor) };
   });
 }
 async function scanAlerts() {
@@ -238,10 +267,11 @@ async function scanAlerts() {
         if (!rows.length) continue;
         for (const period of periods.filter(row => row.id && clock.state(row, clock.now()) === 'CERRADO')) {
           const missing = rows.filter(row => {
+            if (row.startedAt && Date.parse(row.startedAt) >= Date.parse(period.closesAt)) return false;
             const assignedAt = external.isExternal(modules, row.moduleId) ? ownExternal(responsibilities, actor).find(value => key(value) === key(row) && value.lineId === row.lineId)?.assignedAt : leader.assignedAt;
-            return Date.parse(assignedAt) < Date.parse(period.closesAt) && !captures.some(capture => capture.periodId === period.id && capture.moduleId === row.moduleId && capture.lineId === row.lineId && key(capture) === key(row));
+            return Date.parse(assignedAt) < Date.parse(period.closesAt) && !captures.some(capture => capture.periodId === period.id && capture.moduleId === row.moduleId && capture.lineId === row.lineId && key(capture) === key(row) && capture.onTime !== false);
           }).map(row => ({ dayId: day.id, orderId: row.orderId, styleOperationId: row.styleOperationId, moduleId: row.moduleId,
-            moduleName: modules.find(module => module.id === row.moduleId)?.name, lineId: row.lineId, lineName: row.lineName, code: row.code, name: row.name, styleCode: row.styleCode }));
+            moduleName: modules.find(module => module.id === row.moduleId)?.name, lineId: row.lineId, lineName: row.lineName, code: row.code, name: row.name, styleCode: row.styleCode, poNumber: row.poNumber }));
           if (missing.length) {
             const previous = targets.find(value => value.leader.userId === leader.userId && value.period.opensAt === period.opensAt);
             if (previous) previous.missing.push(...missing);
@@ -281,4 +311,4 @@ async function readAlerts(input, actor) {
     return { read: true };
   });
 }
-module.exports = { metadata, context, reminders, overview, save, moduleSettings, saveModule, scanAlerts, alerts, readAlerts, productionRows: operations };
+module.exports = { metadata, context, reminders, overview, save, authorizeLateCapture, moduleSettings, saveModule, scanAlerts, alerts, readAlerts, productionRows: operations };

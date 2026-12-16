@@ -2,7 +2,7 @@
   const S = window.SACOP, P = S.productionProgress, e = S.escape;
   const time = new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit', hour12: false });
   const date = new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'long', year: 'numeric' });
-  const statuses = { PENDIENTE: 'Próximo corte', SIN_CAPTURA: 'Sin captura', PARCIAL: 'Captura parcial', SIN_CORTE_ANTERIOR: 'Falta el corte anterior', SIN_OPERACIONES: 'Sin operaciones' };
+  const statuses = { PENDIENTE: 'Próximo corte', SIN_CAPTURA: 'Sin captura', PARCIAL: 'Captura parcial', SIN_CORTE_ANTERIOR: 'Falta el corte anterior', SIN_OPERACIONES: 'Sin operaciones en este bihorario' };
   const latest = P.latest;
   const signed = (value, suffix) => value == null ? 'Por definir' : (Number(value) > 0 ? '+' : '') + S.number(value, 2) + suffix;
   const signature = ({ serverTime, ...value }) => JSON.stringify(value);
@@ -26,9 +26,11 @@
     function renderModules() {
       $('modules').innerHTML = data.modules.map(module => {
         const cut = latest(module.series), accumulated = cut?.metrics.accumulated;
-        const value = !module.operationCount ? 'Sin operaciones' : accumulated == null ? cut?.reported ? 'Captura parcial' : 'Sin captura' : S.number(accumulated, 2) + ' %';
+        const value = !module.operationCount ? 'Sin operaciones' : !cut ? 'Sin bihorarios' : !cut.expected ? 'Sin bihorario para esta PO' : cut.state === 'PENDIENTE' ? 'Próximo bihorario' : accumulated == null ? cut.reported ? 'Captura parcial' : 'Sin captura' : S.number(accumulated, 2) + ' %';
         const progress = accumulated == null ? 0 : Math.max(0, Math.min(100, Number(accumulated)));
-        return '<button type="button" class="production-module-card' + (module.id === moduleId ? ' active' : '') + '" role="tab" aria-selected="' + (module.id === moduleId) + '" data-overview-module="' + e(module.id) + '"><span class="production-module-name">' + e(module.name) + '</span><strong>' + e(value) + '</strong><span class="production-module-meter" aria-hidden="true"><span style="width:' + progress + '%"></span></span>' + P.badge(cut) + '<small>' + (cut?.reported ? e(time.format(new Date(cut.opensAt))) + ' · ' + cut.reported + ' de ' + module.operationCount + ' operaciones reportadas' : module.operationCount + ' operaciones activas') + '</small></button>';
+        const count = module.operationCount + (module.operationCount === 1 ? ' operación de la orden' : ' operaciones de la orden');
+        const caption = count + (cut?.expected ? ' · ' + (cut.state === 'PENDIENTE' ? 'Próximo: ' : 'Bihorario: ') + time.format(new Date(cut.opensAt)) + (cut.reported ? ' · ' + cut.reported + ' de ' + cut.expected + ' reportadas' : '') : '');
+        return '<button type="button" class="production-module-card' + (module.id === moduleId ? ' active' : '') + '" role="tab" aria-selected="' + (module.id === moduleId) + '" data-overview-module="' + e(module.id) + '"><span class="production-module-name">' + e(module.name) + '</span><strong>' + e(value) + '</strong><span class="production-module-meter" aria-hidden="true"><span style="width:' + progress + '%"></span></span>' + P.badge(cut) + '<small>' + e(caption) + '</small></button>';
       }).join('');
     }
     function renderChart() {
@@ -38,7 +40,7 @@
       const value = amount => amount == null ? '—' : S.number(amount, 2) + unit;
       $('title').textContent = S.lineName(data.lineName) + ' · ' + module.name;
       $('captures').href = '/avances.html?' + new URLSearchParams({ dayId, lineId, moduleId });
-      $('operation').innerHTML = '<option value="">Todo el módulo · avance de operaciones (%)</option>' + module.operations.map(row => '<option value="' + e(row.orderId + ':' + row.styleOperationId) + '">Orden #' + e(row.orderId) + ' · ' + e(row.styleCode) + ' · ' + e(row.name) + '</option>').join('');
+      $('operation').innerHTML = '<option value="">Todo el módulo · avance de operaciones (%)</option>' + module.operations.map(row => '<option value="' + e(row.orderId + ':' + row.styleOperationId) + '">' + e(S.poLabel(row)) + ' · ' + e(row.styleCode) + ' · ' + e(row.name) + '</option>').join('');
       $('operation').value = operation ? operationKey : ''; $('operation').disabled = !module.operationCount;
       $('production').innerHTML = module.operationCount ? P.summary(operation ? { operations: [operation] } : module, cut, { operation: Boolean(operation) }) : '';
       $('metrics').innerHTML = !module.operationCount ? '' : '<div><span>' + (cut?.reported ? 'Acumulado al corte de ' + e(time.format(new Date(cut.opensAt))) : 'Acumulado de hoy') + '</span><strong>' + value(cut?.metrics.accumulated) + '</strong></div><div><span>Producido en ese periodo</span><strong>' + value(cut?.metrics.produced) + '</strong></div><div data-gap="' + (cut?.metrics.gap == null ? 'pending' : Number(cut.metrics.gap) < 0 ? 'below' : 'above') + '"><span>Diferencia frente a la meta del periodo</span><strong>' + e(signed(cut?.metrics.gap, gapUnit)) + '</strong></div>';
